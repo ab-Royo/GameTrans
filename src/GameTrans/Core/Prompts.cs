@@ -42,7 +42,7 @@ public static class Prompts
 
         if (s.Prompt.OutputMode != "ocr")
         {
-            sb.AppendLine($"4. 译文必须是{target}，不要中英混排；玩家 ID、频道标签（如 [Team]/[All]）、数字和技能按键可以保留原样。");
+            sb.AppendLine($"4. 译文必须是{target}，不要混入原文语言；玩家 ID、频道标签（如 [Team]/[All]）、数字和技能按键可以保留原样。");
             sb.AppendLine($"5. 人名、装备、技能、地图点位等术语使用《{game}》官方或社区通行译法，不要生造或音译。");
             sb.AppendLine("6. 忽略 UI 图标、按钮边框、血条数字等与对话无关的元素。");
             sb.AppendLine("7. 口语、缩写、脏话按玩家实际语气翻，不要过度书面化；gg/wp/afk 这类通用电竞缩写可保留。");

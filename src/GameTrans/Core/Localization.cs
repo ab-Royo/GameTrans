@@ -43,7 +43,7 @@ public static class Loc
         NormalizeLanguage(language) == English ? "English" : "简体中文";
 }
 
-/// <summary>翻译语言：源语言允许 auto，目标语言限中文 / 英文 / 韩文 / 日文。</summary>
+/// <summary>翻译语言：源语言允许 auto，目标语言限中文 / 英文 / 韩文 / 日文 / 俄文。</summary>
 public static class Languages
 {
     public const string Auto = "auto";
@@ -51,12 +51,13 @@ public static class Languages
     public const string English = "en";
     public const string Korean = "ko";
     public const string Japanese = "ja";
+    public const string Russian = "ru";
 
-    /// <summary>源语言下拉顺序（自动 + 四种语言）。</summary>
-    public static readonly string[] SourceCodes = { Auto, Chinese, English, Korean, Japanese };
+    /// <summary>源语言下拉顺序（自动 + 五种语言）。</summary>
+    public static readonly string[] SourceCodes = { Auto, Chinese, English, Korean, Japanese, Russian };
 
-    /// <summary>目标语言下拉顺序（中文 / 英文 / 韩文 / 日文）。</summary>
-    public static readonly string[] TargetCodes = { Chinese, English, Korean, Japanese };
+    /// <summary>目标语言下拉顺序（中文 / 英文 / 韩文 / 日文 / 俄文）。</summary>
+    public static readonly string[] TargetCodes = { Chinese, English, Korean, Japanese, Russian };
 
     private static readonly KeyValuePair<string, string[]>[] Aliases =
     {
@@ -69,6 +70,7 @@ public static class Languages
         new(English, new[] { "en", "en-us", "英文", "英语", "english" }),
         new(Korean, new[] { "ko", "ko-kr", "韩文", "韩语", "korean", "한국어" }),
         new(Japanese, new[] { "ja", "ja-jp", "日文", "日语", "japanese", "日本語" }),
+        new(Russian, new[] { "ru", "ru-ru", "俄文", "俄语", "russian", "русский" }),
     };
 
     /// <summary>把配置里的旧值（中文语言名 / 英文语言名）归一化为语言代码；未知值按 auto 处理。</summary>
@@ -103,6 +105,7 @@ public static class Languages
         English => Loc.T("英文", "English"),
         Korean => Loc.T("韩文", "Korean"),
         Japanese => Loc.T("日文", "Japanese"),
+        Russian => Loc.T("俄文", "Russian"),
         Auto => Loc.T("自动", "Auto"),
         _ => Loc.T("中文", "Chinese"),
     };
@@ -113,6 +116,7 @@ public static class Languages
         English => "English",
         Korean => "韩语",
         Japanese => "日语",
+        Russian => "俄语",
         Auto => "自动识别",
         _ => "中文（简体）",
     };

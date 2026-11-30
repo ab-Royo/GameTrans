@@ -108,7 +108,7 @@ public sealed class PromptOptions
     /// <summary>目标游戏，会写进提示词，用于术语与语气。</summary>
     public string GameName { get; set; } = "战狗";
 
-    /// <summary>auto 或具体语言代码（zh/en/ko/ja）。</summary>
+    /// <summary>auto 或具体语言代码（zh/en/ko/ja/ru）。</summary>
     public string SourceLanguage { get; set; } = Languages.Auto;
 
     /// <summary>画面翻译的目标语言（默认中文）。</summary>

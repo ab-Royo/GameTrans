@@ -32,10 +32,24 @@ public sealed class TrayApp : IDisposable
     /// <summary>选区窗口是模态的：正在选区时忽略热键，避免连按叠出多个选区窗口。</summary>
     private bool _regionPicking;
 
+    /// <summary>启动计时，用于日志中记录托盘菜单就绪时间。</summary>
+    private readonly System.Diagnostics.Stopwatch _startupClock = System.Diagnostics.Stopwatch.StartNew();
+
     /// <summary>
-    /// 同一次按键可能同时被 RegisterHotKey 与轮询兜底看到（极少数线程繁忙时会跨通道重复），
-    /// 这里再做一次 180 ms 去抖，确保连按只响应一次、不会叠窗口。
+    /// 托盘菜单预热：进程内第一次创建 <see cref="System.Drawing.Font"/> 会枚举系统字体（实测 1–3 秒），
+    /// WinForms 第一次构造菜单控件（ToolStrip 栈、图标与主题初始化）同样耗时数百毫秒。
+    /// 两者若在 UI 线程首次触发，会把启动页卡死数秒（1.6.x 及更早版本的启动卡顿）。
+    /// 这里在后台 STA 线程创建一套一次性的菜单控件后立即释放，只做预热、不显示，
+    /// 真正的托盘菜单等预热完成后在 UI 线程构建，通常只需毫秒级。
     /// </summary>
+    private readonly Task _trayMenuWarmup = WarmUpTrayMenuAsync();
+
+    /// <summary>托盘菜单是否已构建完成；预热完成前右键先记下，菜单就绪后立即弹出。</summary>
+    private bool _trayMenuReady;
+    private bool _trayMenuRequested;
+
+    /// <summary>同一次按键可能同时被 RegisterHotKey 与轮询兜底看到（极少数线程繁忙时会跨通道重复），
+    /// 这里再做一次 180 ms 去抖，确保连按只响应一次、不会叠窗口。</summary>
     private const long DuplicatePressWindowMs = 180;
 
     private long _lastTranslateFireTick;
@@ -51,8 +65,8 @@ public sealed class TrayApp : IDisposable
         _hotkeys.InputPressed += () => InputHotkey();
         _hotkeys.RegionPressed += () => RegionHotkey();
 
-        // 先把启动页显示出来（用户双击后立刻有反馈），
-        // 托盘图标/WinForms 初始化较慢，放到 UI 空闲时再做，避免"静默几秒"。
+        // 先把启动页显示出来（用户双击后立刻有反馈）；托盘图标与热键注册放到 UI 空闲时再做，
+        // 避免启动页出现前就把 UI 线程占住。托盘菜单另等 GDI+ 字体预热完成后再构建。
         bool firstRun = !File.Exists(SettingsStore.SettingsPath);
         bool showStartup = firstRun || _settings.Behavior.ShowStartupWindow;
         if (showStartup)
@@ -63,6 +77,59 @@ public sealed class TrayApp : IDisposable
             dispatcher.BeginInvoke(new Action(() => InitTray(showStartup)), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         else
             InitTray(showStartup);
+    }
+
+    /// <summary>后台 STA 线程：预热 GDI+ 字体与 WinForms 菜单控件栈（创建后立即释放，不显示任何窗口）。</summary>
+    private static Task WarmUpTrayMenuAsync()
+    {
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                _ = Drawing.SystemFonts.MenuFont;
+                using var menu = new ContextMenuStrip();
+                menu.Items.Add(new ToolStripMenuItem("warmup"));
+                menu.Items.Add(new ToolStripSeparator());
+                var sub = new ToolStripMenuItem("warmup");
+                sub.DropDownItems.Add(new ToolStripMenuItem("warmup"));
+                menu.Items.Add(sub);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("托盘菜单预初始化失败，菜单将在就绪时构建（可能较慢）: " + ex.Message);
+            }
+            finally
+            {
+                done.TrySetResult(true);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "GameTrans.TrayMenuWarmup",
+        };
+
+        try
+        {
+            thread.SetApartmentState(ApartmentState.STA);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("托盘菜单预热线程无法设为 STA: " + ex.Message);
+        }
+
+        try
+        {
+            thread.Start();
+        }
+        catch (Exception ex)
+        {
+            // 线程起不来时直接放行：菜单改在就绪时同步构建（只是回到较慢的旧行为）。
+            Log.Warn("托盘菜单预热线程启动失败: " + ex.Message);
+            done.TrySetResult(true);
+        }
+
+        return done.Task;
     }
 
     private void InitTray(bool startupShown)
@@ -76,7 +143,14 @@ public sealed class TrayApp : IDisposable
                 Visible = true,
             };
             _tray.DoubleClick += (_, _) => ShowStartup();
-            _tray.ContextMenuStrip = BuildMenu();
+            // 菜单预热完成前右键：给出提示并记下意图，菜单就绪后直接弹出，不吞掉这次操作。
+            _tray.MouseUp += (_, e) =>
+            {
+                if (e.Button != WinForms.MouseButtons.Right || _trayMenuReady) return;
+                _trayMenuRequested = true;
+                Toast(Loc.T("托盘菜单正在初始化，请稍候…", "Preparing the tray menu…"), false);
+            };
+            _ = BuildTrayMenuAsync();
         }
         catch (Exception ex)
         {
@@ -97,11 +171,45 @@ public sealed class TrayApp : IDisposable
 
         // 启动后在后台做一次网络探测：启动页显示状态；未显示启动页时，网络异常才弹出提示。
         // 用加速器 / 代理后 DNS 可能整体失效，提前发现比等用户按 F8 才报错更友好。
-        _ = RefreshNetworkAsync(notify: !startupShown);
+        // 启动页已在构造时探测过一次，这里不重复发起。
+        if (_networkProbe == null) _ = RefreshNetworkAsync(notify: !startupShown);
 
         // 已开启模拟输入但当前不是管理员：启动页会显示醒目警示；没开启动页时用气泡提醒一次。
         if (!startupShown && _settings.Behavior.SimulateInput && !AdminHelper.IsElevated)
             Toast(AdminHelper.SimulateInputShortWarning, true);
+    }
+
+    /// <summary>预热完成后在 UI 线程构建托盘菜单；此时 GDI+ 字体已初始化，构建只需毫秒级。</summary>
+    private async Task BuildTrayMenuAsync()
+    {
+        await _trayMenuWarmup;
+        if (_tray == null) return;
+
+        try
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            _tray.ContextMenuStrip = BuildMenu();
+            _trayMenuReady = true;
+            Log.Info($"托盘菜单已就绪 +{_startupClock.ElapsedMilliseconds} ms（构建 {clock.ElapsedMilliseconds} ms）");
+        }
+        catch (Exception ex)
+        {
+            // 构建失败不影响托盘图标与热键；下次切换到设置保存时会再尝试重建。
+            Log.Error("构建托盘菜单失败: " + ex);
+            return;
+        }
+
+        if (!_trayMenuRequested) return;
+        _trayMenuRequested = false;
+        try
+        {
+            ToastWindow.CloseCurrent(); // 关闭「正在初始化」气泡，避免与菜单重叠
+            _tray.ContextMenuStrip.Show(WinForms.Cursor.Position);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("补弹托盘菜单失败: " + ex.Message);
+        }
     }
 
     private ContextMenuStrip BuildMenu()
@@ -237,10 +345,12 @@ public sealed class TrayApp : IDisposable
 
     private async Task<NetworkProbe?> ProbeNetworkCoreAsync(bool notify)
     {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         _startup?.SetNetworkChecking();
         try
         {
             var probe = await NetworkDiagnostics.ProbeAsync(_settings.Api.BaseUrl);
+            Log.Info($"网络探测完成 {clock.ElapsedMilliseconds} ms：{probe.Status}");
             _networkProbe = probe;
             _startup?.SetNetwork(probe);
 
@@ -560,7 +670,8 @@ public sealed class TrayApp : IDisposable
     {
         if (_tray == null) return;
         _tray.Text = Loc.T("GameTrans 游戏聊天翻译", "GameTrans Game Chat Translator");
-        _tray.ContextMenuStrip = BuildMenu();
+        // 菜单尚未构建完成时不必重建：延迟构建会按当前语言生成。
+        if (_trayMenuReady) _tray.ContextMenuStrip = BuildMenu();
     }
 
     /// <summary>设置页请求以管理员身份重启：成功拉起新进程后退出当前实例。</summary>

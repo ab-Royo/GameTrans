@@ -74,6 +74,19 @@ public sealed class ToastWindow : Window
         }
     }
 
+    /// <summary>关闭当前气泡（用于菜单等后续弹层即将出现时，避免视觉重叠）。</summary>
+    public static void CloseCurrent()
+    {
+        try
+        {
+            _current?.Close();
+        }
+        catch
+        {
+            // 忽略
+        }
+    }
+
     private void PositionNearCursor()
     {
         Win32.GetCursorPos(out var pt);

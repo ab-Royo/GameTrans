@@ -133,11 +133,13 @@ internal static class SelfTest
                 if (Loc.IsEnglish || Loc.T("保存", "Save") != "保存") throw new Exception("中文文案异常");
                 if (Languages.Display(Languages.Chinese) != "中文") throw new Exception("中文语言名异常");
                 if (Languages.Display(Languages.Japanese) != "日文") throw new Exception("日文语言名异常");
+                if (Languages.Display(Languages.Russian) != "俄文") throw new Exception("俄文语言名异常");
 
                 Loc.SetLanguage(Loc.English);
                 if (!Loc.IsEnglish || Loc.T("保存", "Save") != "Save") throw new Exception("英文文案异常");
                 if (Languages.Display(Languages.Chinese) != "Chinese") throw new Exception("英文语言名异常");
                 if (Languages.Display(Languages.Korean) != "Korean") throw new Exception("韩文语言名异常");
+                if (Languages.Display(Languages.Russian) != "Russian") throw new Exception("俄文英文语言名异常");
                 if (Languages.Display(Languages.Auto) != "Auto") throw new Exception("自动语言名异常");
                 if (!Loc.NativeName(Loc.English).StartsWith("English", StringComparison.Ordinal)) throw new Exception("语言切换项异常");
 
@@ -175,18 +177,33 @@ internal static class SelfTest
             t.Prompt.TargetLanguage = "auto";
             t.Prompt.SourceLanguage = "日语";
             t.Prompt.InputTargetLanguage = "韩语";
+            t.Prompt.InputSourceLanguage = "俄语";
             t.Normalize();
             if (t.Prompt.TargetLanguage != "zh") throw new Exception("目标语言不允许 auto");
             if (t.Prompt.SourceLanguage != "ja") throw new Exception("日语未归一化");
             if (t.Prompt.InputTargetLanguage != "ko") throw new Exception("韩语未归一化");
+            if (t.Prompt.InputSourceLanguage != "ru") throw new Exception("俄语未归一化");
+
+            // 俄文作为目标语言：旧配置里的俄文名 / 代码都要归一化到 ru
+            foreach (var alias in new[] { "ru", "ru-RU", "俄文", "俄语", "Russian", "русский" })
+            {
+                if (Languages.NormalizeTarget(alias) != Languages.Russian)
+                    throw new Exception($"俄文别名未归一化: {alias} -> {Languages.NormalizeTarget(alias)}");
+            }
 
             foreach (var code in Languages.TargetCodes)
             {
-                if (!new[] { "zh", "en", "ko", "ja" }.Contains(code)) throw new Exception("目标语言集合异常: " + code);
+                if (!new[] { "zh", "en", "ko", "ja", "ru" }.Contains(code)) throw new Exception("目标语言集合异常: " + code);
             }
 
-            if (Languages.TargetCodes.Length != 4) throw new Exception("目标语言应为 4 种");
-            if (Languages.SourceCodes.Length != 5) throw new Exception("源语言应为 auto + 4 种");
+            if (Languages.TargetCodes.Length != 5) throw new Exception("目标语言应为 5 种");
+            if (Languages.SourceCodes.Length != 6) throw new Exception("源语言应为 auto + 5 种");
+            if (Array.IndexOf(Languages.TargetCodes, Languages.Russian) < 0)
+                throw new Exception("目标语言缺少俄文");
+            if (Array.IndexOf(Languages.SourceCodes, Languages.Russian) < 0)
+                throw new Exception("源语言缺少俄文");
+            if (Languages.CodeFromDisplay(Languages.Display(Languages.Russian)) != Languages.Russian)
+                throw new Exception("俄文下拉显示名无法反解为语言代码");
         });
 
         Step("网络错误分类与诊断建议", () =>
@@ -470,6 +487,16 @@ internal static class SelfTest
             ja.Normalize();
             if (!Prompts.System(ja).Contains("日语")) throw new Exception("日文目标语言未写入提示词");
             if (!Prompts.TextSystem(ja).Contains("韩语")) throw new Exception("韩文目标语言未写入提示词");
+
+            var ru = new AppSettings();
+            ru.Prompt.TargetLanguage = "ru";
+            ru.Prompt.InputTargetLanguage = "ru";
+            ru.Normalize();
+            if (!Prompts.System(ru).Contains("俄语")) throw new Exception("俄文目标语言未写入画面翻译提示词");
+            if (!Prompts.TextSystem(ru).Contains("俄语")) throw new Exception("俄文目标语言未写入 F9 提示词");
+            if (!Prompts.TextInstruction(ru).Contains("俄语")) throw new Exception("俄文目标语言未写入 F9 指令");
+            File.WriteAllText(Path.Combine(outDir, "prompt.ru.txt"),
+                "== 画面翻译 ==\n" + Prompts.System(ru) + "\n\n== F9 输入翻译 ==\n" + Prompts.TextSystem(ru));
         });
 
         Step("术语表提示词注入", () =>

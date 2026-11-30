@@ -11,7 +11,7 @@ A real-time chat translator for PC games. It captures a chosen screen region wit
 - Click-through overlay that never steals focus; it can be excluded from screen capture / recording (turn that off to keep NVIDIA Instant Replay working)
 - UI switchable between **简体中文 / English**; translation direction and target API are dropdowns
 
-Current version: **1.6.1** · Project: [github.com/ab-Royo/GameTrans](https://github.com/ab-Royo/GameTrans) · QQ group: **419733401** · Bilibili: [ab_Roy's channel](https://m.bilibili.com/space/51952428)
+Current version: **1.7.0** · Project: [github.com/ab-Royo/GameTrans](https://github.com/ab-Royo/GameTrans) · QQ group: **419733401** · Bilibili: [ab_Roy's channel](https://m.bilibili.com/space/51952428)
 
 ## Contents
 
@@ -41,7 +41,7 @@ Current version: **1.6.1** · Project: [github.com/ab-Royo/GameTrans](https://gi
 | Select-region hotkey | Optional global hotkey to re-select the capture region in-game; unbound by default |
 | Network diagnostics | Distinguishes DNS failure, unreachable endpoint, connect timeout and TLS failure, with accelerator / VPN / proxy / DNS suggestions; the startup page shows live network status |
 | UI language | One-click 简体中文 / English switch in Settings; every UI string updates immediately |
-| Translation direction | Source: auto / Chinese / English / Korean / Japanese; target: Chinese / English / Korean / Japanese (screen and F9 directions are independent) |
+| Translation direction | Source: auto / Chinese / English / Korean / Japanese / Russian; target: Chinese / English / Korean / Japanese / Russian (screen and F9 directions are independent) |
 | Target API | DeepSeek China / DeepSeek International, default follows the UI language, with links to the open platform, API docs and website |
 | Hotkey binding | Keyboard keys plus mouse middle button, side button 1 and side button 2, optionally with `Ctrl` / `Alt` / `Shift`; a polling fallback kicks in when registration fails or a game swallows the key |
 | Overlay style | Background color/opacity, text color, font family/size, padding, corner radius, border and alignment are configurable; the overlay can optionally be excluded from capture (needed off for NVIDIA Instant Replay) |
@@ -217,7 +217,7 @@ Put a `portable.txt` next to the executable, or set the `GAMETRANS_DATA` environ
 | | `detail` | `high` / `original` keep image detail; `low` downscales to 512×512 |
 | | `maxTokens` / `temperature` / `timeoutSeconds` | Defaults 2048 / 0.2 / 90 |
 | `prompt` | `gameName` | Target game, injected into the prompt to constrain terms and tone |
-| | `sourceLanguage` / `targetLanguage` | Screen translation direction, language codes `auto` / `zh` / `en` / `ko` / `ja`, default `auto` → `zh` |
+| | `sourceLanguage` / `targetLanguage` | Screen translation direction, language codes `auto` / `zh` / `en` / `ko` / `ja` / `ru`, default `auto` → `zh` |
 | | `inputSourceLanguage` / `inputTargetLanguage` | F9 direction, same codes (source may be `auto`), default `zh` → `en` |
 | | `outputMode` | `translated` only translation / `bilingual` original + translation / `ocr` OCR only |
 | | `glossary` | Glossary, an array of `{ term, meaning }` |
@@ -238,7 +238,7 @@ Put a `portable.txt` next to the executable, or set the `GAMETRANS_DATA` environ
 | `behavior` | `showStartupWindow` / `inputOpacity` | Startup page toggle, input box opacity |
 | | `showLatency` / `copyInputResult` / `simulateInput` | Latency display, auto-copy, simulated input (type F9 result into the game, default `false`; requires an elevated restart when the game / accelerator runs as administrator) |
 
-> When upgrading from 1.2.x or earlier, legacy language names (such as `中文（简体）`, `English`, `自动识别`) are normalized to language codes automatically; no manual edits needed.
+> When upgrading from 1.2.x or earlier, legacy language names (such as `中文（简体）`, `English`, `自动识别`, `俄文`) are normalized to language codes automatically; no manual edits needed.
 
 </details>
 
