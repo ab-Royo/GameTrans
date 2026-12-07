@@ -35,8 +35,11 @@ jobs:
       - name: Self-test
         shell: pwsh
         run: |
-          dist/GameTrans_v${{ env.GAMETRANS_VERSION }}.exe --selftest out --headless
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # GameTrans 是 WinExe：直接调用时 PowerShell 不等待进程结束，$LASTEXITCODE 不可靠。
+          # 用 Start-Process -Wait 显式等待并检查退出码。
+          $p = Start-Process -FilePath "dist/GameTrans_v${{ env.GAMETRANS_VERSION }}.exe" `
+            -ArgumentList '--selftest', 'out', '--headless' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
 
       - uses: actions/upload-artifact@v4
         with:
