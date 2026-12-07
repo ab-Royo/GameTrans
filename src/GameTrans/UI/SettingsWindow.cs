@@ -29,7 +29,6 @@ public sealed class SettingsWindow : Window
     private TextBox? _baseUrlBox;
     private StackPanel? _siteLinks;
     private Border? _simulateWarning;
-    private Border? _captureWarning;
 
     private bool _siteTouched;
     private bool _saved;
@@ -63,6 +62,7 @@ public sealed class SettingsWindow : Window
 
         PreviewKeyDown += OnPreviewKey;
         PreviewMouseDown += OnPreviewMouseDown;
+        Loaded += (_, _) => WindowPlacement.FitToCursorMonitor(this);
         Closed += (_, _) =>
         {
             // 取消/关闭而不保存时还原临时切换的界面语言
@@ -346,9 +346,10 @@ public sealed class SettingsWindow : Window
 
     private UIElement BuildPromptCard()
     {
-        var gameBox = Theme.T("", 200);
-        gameBox.Text = _s.Prompt.GameName;
-        gameBox.TextChanged += (_, _) => _s.Prompt.GameName = gameBox.Text;
+        var gameLabels = _s.Games.List.Select(g => g.DisplayName).ToArray();
+        var gameDrop = new DropDown(gameLabels, _s.Games.CurrentProfile.DisplayName,
+            SwitchGameByDisplay, 200);
+        var editGamesBtn = Theme.Btn(Loc.T("编辑…", "Edit…"), EditGames, false, 72);
 
         var src = LanguageDrop(_s.Prompt.SourceLanguage, allowAuto: true,
             v => _s.Prompt.SourceLanguage = v, 150);
@@ -359,16 +360,16 @@ public sealed class SettingsWindow : Window
         var inDst = LanguageDrop(_s.Prompt.InputTargetLanguage, allowAuto: false,
             v => _s.Prompt.InputTargetLanguage = v, 150);
 
-        int GlossaryCount() => _s.Prompt.Glossary?.Count(g => !string.IsNullOrWhiteSpace(g.Term)) ?? 0;
+        int GlossaryCount() => _s.Glossary?.Count(g => !string.IsNullOrWhiteSpace(g.Term)) ?? 0;
         Button? glossBtn = null;
         glossBtn = Theme.Btn(GlossaryButtonText(GlossaryCount()), () =>
         {
-            var edited = GlossaryWindow.Edit(_s.Prompt.Glossary, this);
+            var edited = GlossaryWindow.Edit(_s.Glossary, _s.Games.CurrentProfile.DisplayName, this);
             if (edited == null) return;
-            _s.Prompt.Glossary = edited;
+            _s.Glossary = edited;
             if (glossBtn != null) glossBtn.Content = GlossaryButtonText(GlossaryCount());
             RefreshPreview();
-        }, false, 300);
+        }, false, 320);
 
         var modeValues = new[] { "translated", "bilingual", "ocr" };
         var modeLabels = new[]
@@ -405,9 +406,10 @@ public sealed class SettingsWindow : Window
         var simulateWarning = BuildSimulateWarning();
 
         return Theme.Card(Loc.T("翻译行为", "Translation"),
-            Theme.Field(Loc.T("目标游戏", "Target game"), gameBox, LabelW),
-            Theme.L(Loc.T("写入提示词，用于约束该作品的术语与语气；切换作品时仅需修改此项",
-                "Added to the prompt to constrain terms and tone; change only this when switching games"),
+            Theme.Field(Loc.T("目标游戏", "Target game"), Theme.Row(10, gameDrop, editGamesBtn), LabelW),
+            Theme.L(Loc.T(
+                "写入提示词以约束该作品的术语与语气。「通用」不带具体作品名。识别区域与术语表按游戏分别保存，切换游戏会同时切换这两项；点「编辑…」可新增、重命名或删除游戏。",
+                "Added to the prompt to constrain terms and tone; \"General\" uses no specific title. The capture region and glossary are stored per game and switch together with it; click Edit… to add, rename or delete games."),
                 12, Theme.Sub),
             new Border { Height = 8 },
             Theme.Field(Loc.T("源语言", "Source language"), src, LabelW),
@@ -422,11 +424,50 @@ public sealed class SettingsWindow : Window
             Theme.Field(Loc.T("输出模式", "Output mode"), mode, LabelW),
             modeHint,
             Theme.Field(Loc.T("术语表", "Glossary"), glossBtn!, LabelW),
+            Theme.L(Loc.T("术语表属于当前目标游戏；切换游戏后显示该游戏自己的词条。",
+                "The glossary belongs to the current target game; switching games shows that game's entries."),
+                12, Theme.Sub),
             new Border { Height = 8 },
             Theme.Field(Loc.T("附加指令", "Extra instructions"), extra, LabelW),
             Theme.Field(Loc.T("自定义提示词", "Custom prompt"), sys, LabelW),
             Theme.L(Loc.T("留空时使用内置模板（含分行保持与术语约束）。",
                 "Leave empty to use the built-in template (keeps line breaks and glossary constraints)."), 12, Theme.Sub));
+    }
+
+    /// <summary>设置页切换目标游戏：只改当前选择，保存时随其余修改一起落盘。</summary>
+    private void SwitchGameByDisplay(string display)
+    {
+        var labels = _s.Games.List.Select(g => g.DisplayName).ToArray();
+        int index = Array.IndexOf(labels, display);
+        if (index < 0 || index >= _s.Games.List.Count) return;
+        var target = _s.Games.List[index];
+        if (string.Equals(target.Name, _s.Games.Current, StringComparison.Ordinal)) return;
+        _s.Games.Current = target.Name;
+        BuildBody(); // 区域标签、术语表数量都随游戏变化，就地重建
+    }
+
+    private void EditGames()
+    {
+        var result = GameListWindow.Edit(_s.Games.List, _s.Games.Current, this);
+        if (result == null) return;
+        _s.Games.List = result.Games;
+        _s.Games.Current = result.Current;
+        _s.Games.Normalize();
+        BuildBody();
+    }
+
+    /// <summary>启动页切换游戏后同步设置页草稿，避免保存时把旧选择写回去。</summary>
+    internal void SyncGamesFrom(AppSettings live)
+    {
+        if (ReferenceEquals(live, _s)) return;
+        // 深拷贝，避免设置页里未保存的区域 / 术语表编辑改到运行中的配置
+        _s.Games = new GamesOptions
+        {
+            Current = live.Games.Current,
+            List = live.Games.List.Select(g => g.Clone()).ToList(),
+        };
+        _s.Games.Normalize();
+        BuildBody();
     }
 
     private static string GlossaryButtonText(int count) =>
@@ -463,43 +504,6 @@ public sealed class SettingsWindow : Window
     {
         if (_simulateWarning == null) return;
         _simulateWarning.Visibility = _s.Behavior.SimulateInput && !AdminHelper.IsElevated
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-    }
-
-    /// <summary>「从截图 / 录制中排除叠加层」开启时的醒目警示：说明 NVIDIA 即时重放会被强制停止。</summary>
-    private Border BuildCaptureWarning()
-    {
-        var warn = new Border
-        {
-            Background = new SolidColorBrush(Color.FromArgb(34, 0xFF, 0x6B, 0x6B)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10, 8, 10, 8),
-            Margin = new Thickness(0, 6, 0, 6),
-            Visibility = Visibility.Collapsed,
-            Child = new TextBlock
-            {
-                Text = "⚠ " + Loc.T(
-                    "已开启：叠加层出现时，NVIDIA App / GeForce Experience 的即时重放（桌面捕获）会被强制关闭。使用 NVIDIA 录制时请关闭此项。",
-                    "Enabled: NVIDIA App / GeForce Experience Instant Replay (desktop capture) is force-stopped whenever the overlay appears. Turn this off if you record with NVIDIA."),
-                FontFamily = Theme.Font,
-                FontSize = 12.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0xB4)),
-                TextWrapping = TextWrapping.Wrap,
-            },
-        };
-        _captureWarning = warn;
-        UpdateCaptureWarning();
-        return warn;
-    }
-
-    private void UpdateCaptureWarning()
-    {
-        if (_captureWarning == null) return;
-        _captureWarning.Visibility = _s.Overlay.ExcludeFromCapture
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
@@ -643,19 +647,16 @@ public sealed class SettingsWindow : Window
         var clickThrough = Theme.Chk(Loc.T("点击穿透（不拦截游戏输入）", "Click-through (game keeps input)"),
             _s.Overlay.ClickThrough, v => _s.Overlay.ClickThrough = v);
 
-        var excludeFromCapture = Theme.Chk(Loc.T(
-                "从截图 / 录制中排除叠加层（NVIDIA 即时重放会因此被停止）",
-                "Exclude overlay from capture (NVIDIA Instant Replay stops)"),
-            _s.Overlay.ExcludeFromCapture, v =>
-            {
-                _s.Overlay.ExcludeFromCapture = v;
-                UpdateCaptureWarning();
-            });
+        var excludeFromCapture = Theme.Chk(
+            Loc.T("从截图 / 录制中排除叠加层",
+                "Exclude overlay from screenshots / recording"),
+            _s.Overlay.ExcludeFromCapture, v => _s.Overlay.ExcludeFromCapture = v);
         var excludeHint = Theme.L(Loc.T(
-            "开启后叠加层带 WDA_EXCLUDEFROMCAPTURE：截图不含自身译文，避免重复识别；但 NVIDIA App / GeForce Experience 会把该窗口判定为受保护内容。关闭后改由「截图前先隐藏叠加层」避免重复识别，NVIDIA 录制不受影响。",
-            "When on, the overlay carries WDA_EXCLUDEFROMCAPTURE: screenshots never contain its own translation, so it is not re-recognized; NVIDIA App / GeForce Experience treats such a window as protected content. When off, the overlay is hidden before each capture instead and NVIDIA recording keeps working."),
+            "开启：叠加层不会出现在截图 / 录制中，避免把译文再次识别；NVIDIA 即时重放会被强制关闭。\n" +
+            "关闭：不开启该保护，截图前会先隐藏叠加层；可以同时启用 NVIDIA 即时重放。",
+            "On: the overlay never appears in screenshots / recordings, so its own translation is not recognized again; NVIDIA Instant Replay is force-stopped.\n" +
+            "Off: the protection is disabled and the overlay is hidden before each capture; NVIDIA Instant Replay can stay enabled."),
             12, Theme.Sub);
-        var excludeWarning = BuildCaptureWarning();
 
         return Theme.Card(Loc.T("文本叠加层", "Text overlay"),
             previewHost,
@@ -677,8 +678,7 @@ public sealed class SettingsWindow : Window
             Theme.Row(18, autoFont, clickThrough),
             new Border { Height = 8 },
             excludeFromCapture,
-            excludeHint,
-            excludeWarning);
+            excludeHint);
     }
 
     private StackPanel ColorField(string initial, Action<string> onChange)
@@ -772,6 +772,11 @@ public sealed class SettingsWindow : Window
         regionRow.Children.Add(clear);
         regionRow.Children.Add(_regionLabel);
 
+        var regionHint = Theme.L(Loc.T(
+            "识别区域按目标游戏分别保存（在「翻译行为」中切换游戏），不同游戏互不影响。",
+            "The capture region is stored per target game (switch it under Translation); different games never share one."),
+            12, Theme.Sub);
+
         return Theme.Card(Loc.T("热键与识别区域", "Hotkeys & capture region"),
             Theme.Field(Loc.T("翻译热键", "Translate hotkey"), Theme.Row(10, _hotkeyTranslateBtn,
                 Theme.L(Loc.T("截图 → 识别 → 叠加显示；再次按下隐藏", "Capture → recognize → overlay; press again to hide"),
@@ -784,7 +789,8 @@ public sealed class SettingsWindow : Window
             regionHotkeyHint,
             hint,
             new Border { Height = 10 },
-            Theme.Field(Loc.T("识别区域", "Capture region"), regionRow, LabelW));
+            Theme.Field(Loc.T("识别区域", "Capture region"), regionRow, LabelW),
+            regionHint);
     }
 
     private async Task PickRegion()
@@ -807,11 +813,12 @@ public sealed class SettingsWindow : Window
     private void RefreshRegionLabel()
     {
         if (_regionLabel == null) return;
+        var game = _s.Games.CurrentProfile.DisplayName;
         _regionLabel.Text = _s.Region.IsUsable
-            ? Loc.F("当前：{0} × {1} @ ({2},{3})", "Current: {0} × {1} @ ({2},{3})",
-                _s.Region.Width, _s.Region.Height, _s.Region.Left, _s.Region.Top)
-            : Loc.T("当前：未设置（按下翻译热键时先打开选区）",
-                "Current: not set (the picker opens on the translate hotkey)");
+            ? Loc.F("「{0}」当前：{1} × {2} @ ({3},{4})", "\"{0}\" current: {1} × {2} @ ({3},{4})",
+                game, _s.Region.Width, _s.Region.Height, _s.Region.Left, _s.Region.Top)
+            : Loc.F("「{0}」未设置（按下翻译热键时先打开选区）",
+                "\"{0}\" not set (the picker opens on the translate hotkey)", game);
     }
 
     private void StartCaptureTranslate()
@@ -972,14 +979,29 @@ public sealed class SettingsWindow : Window
             },
         };
 
+        var checkUpdates = Theme.Chk(
+            Loc.T("打开启动页时自动检查更新（默认关闭）",
+                "Check for updates automatically when the startup page opens (off by default)"),
+            _s.Behavior.CheckUpdates, v => _s.Behavior.CheckUpdates = v, wrap: true);
+        var checkUpdatesHint = Theme.L(Loc.T(
+            "开启后启动页会在后台检查新版本，结果只显示在启动页、不弹窗；也可以用启动页「检查更新」或托盘菜单手动检查。",
+            "When enabled, the startup page checks for a new version in the background; the result is shown on the startup page only (never a popup). You can also check manually from the startup page or the tray menu."),
+            12, Theme.Sub);
+
         return Theme.Card(Loc.T("关于", "About"),
-            Theme.L(Loc.F("GameTrans {0} · 独立 64 位进程 · 默认无需管理员权限（模拟输入在游戏以管理员运行时建议提权）· 仅调用 DeepSeek API",
-                "GameTrans {0} · standalone 64-bit process · no admin rights by default (elevation recommended for simulated input when the game runs as administrator) · calls the DeepSeek API only",
-                AppInfo.Version), 12, Theme.Sub),
-            Theme.L(Loc.T("快捷键优先用 RegisterHotKey 注册，并用 GetAsyncKeyState 低频轮询兜底（不使用全局钩子）；叠加层点击穿透，默认从截图 / 录制中排除（可在「文本叠加层」中关闭，以兼容 NVIDIA 即时重放）。",
-                "Hotkeys use RegisterHotKey with a low-frequency GetAsyncKeyState fallback (no global hooks); the overlay is click-through and excluded from capture by default (turn it off in Text overlay to keep NVIDIA Instant Replay working)."),
+            Theme.L(Loc.F("GameTrans 游译 v{0} · 面向 PC 游戏的实时聊天翻译",
+                "GameTrans v{0} · Real-time chat translator for PC games", AppInfo.Version), 12, Theme.Sub),
+            Theme.L(Loc.T(
+                "按快捷键识别游戏内的聊天或字幕区域，由 DeepSeek 翻译并以可配置样式的文本层显示在原位；F9 可翻译输入的文本，复制到剪贴板或直接键入游戏聊天框。识别区域与术语表按目标游戏分别保存。",
+                "Recognizes the in-game chat or subtitle area with a hotkey, translates it with DeepSeek and shows the result in place as a configurable text overlay; F9 translates text you type and copies it to the clipboard or types it into the game chat. Capture regions and glossaries are stored per target game."),
+                12, Theme.Sub),
+            Theme.L(Loc.T("界面支持简体中文 / English 切换。",
+                "The UI can switch between 简体中文 / English."),
                 12, Theme.Sub),
             new Border { Height = 8 },
+            checkUpdates,
+            checkUpdatesHint,
+            new Border { Height = 10 },
             links,
             community,
             new Border { Height = 10 },

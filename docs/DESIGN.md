@@ -21,6 +21,7 @@ src/GameTrans
 │  ├─ HotkeyManager.cs   RegisterHotKey（键盘）+ GetAsyncKeyState 轮询（鼠标键）
 │  ├─ AdminHelper.cs     管理员权限检测、UIPI 说明与提权重启
 │  ├─ NetworkDiagnostics.cs  DNS / TCP 探测与网络错误分类
+│  ├─ UpdateChecker.cs   GitHub Releases 更新检查（多源回退）
 │  ├─ DeepSeekClient.cs  chat/completions 调用与错误映射
 │  └─ Prompts.cs         提示词模板（画面翻译 / 输入翻译 / 术语表注入）
 └─ UI
@@ -34,6 +35,8 @@ src/GameTrans
    ├─ StartupWindow.cs   启动页
    ├─ AdminPromptWindow.cs 模拟输入管理员权限提示 / 提权重启
    ├─ GlossaryWindow.cs  术语 / 黑话对照表
+   ├─ GameListWindow.cs  目标游戏列表编辑器（新增 / 重命名 / 删除）
+   ├─ WindowPlacement.cs 按鼠标所在显示器的工作区夹紧 / 居中固定尺寸窗口
    └─ ToastWindow.cs     轻提示
 ```
 
@@ -152,7 +155,9 @@ src/GameTrans
 2. **严格保持分行** —— 与原文行数与顺序一致，便于与原画面逐行对照。
 3. **术语与语气** —— 作品名、术语表、社区通行译法优先；口语与缩写不书面化。
 
-术语表以「`- 词条 = 含义`」列表追加在规则之后，并注明「表中未收录的词按上下文判断」，避免模型对表外词生硬套用。
+目标作品来自当前游戏档案（`games.current`）：具体作品写入《作品名》以约束术语与语气；内置「通用」不写入具体作品名，改用「PC 游戏聊天/字幕」「PC 游戏聊天」这类通用表述，避免把「通用」当成一部作品。
+
+术语表以「`- 词条 = 含义`」列表追加在规则之后，并注明「表中未收录的词按上下文判断」，避免模型对表外词生硬套用。术语表取自当前游戏档案（`games.list[].glossary`）。
 
 输入翻译（F9）使用独立系统提示词：目标语言由设置决定，要求一行对一行、短句不扩写、语气与原意一致。
 
@@ -163,6 +168,8 @@ src/GameTrans
 - 目录：`%APPDATA%\GameTrans`；`portable.txt` 或环境变量 `GAMETRANS_DATA` 可覆盖。
 - API Key 通过 `CryptProtectData` 加密后写入 `settings.json`，读取时解密；失败则视为未配置。
 - 所有数值在 `Normalize()` 中夹紧，避免手工编辑配置文件导致越界；`hotkeys.regionVk = 0` 表示「重新选区」热键未绑定，属于合法默认值，不会被 `Normalize()` 强制赋值。
+- 目标游戏与各自的识别区域 / 术语表存放在 `games.current` + `games.list[]`；`AppSettings.Region` / `AppSettings.Glossary` 只是指向当前游戏档案的便捷入口（`[JsonIgnore]`，不落盘）。
+- 旧格式迁移在 `SettingsStore.Deserialize()` 中完成：原始 JSON 没有 `games` 字段时读取旧的顶层 `region` 与 `prompt.gameName` / `prompt.glossary`，交给 `GamesOptions.FromLegacy()` 生成游戏列表；迁移只发生在读取阶段，下次保存即写为新格式，之后不再重复迁移。
 - 日志单文件轮转（2 MB）。
 
 ## 9. 剪贴板写入
@@ -295,3 +302,85 @@ DeepSeek 官方对国内与海外账号使用同一个 API 端点 `https://api.d
 4. 切换界面语言重建托盘菜单时，若菜单尚未就绪则跳过，延迟构建会直接使用新语言。
 
 实测：启动页显示到热键注册约 0.1 秒，启动页自出现起即可交互；托盘菜单在预热结束后立即可用（单文件发布版预热约 4 秒，开发构建约 1 秒），期间窗口不阻塞。日志新增「托盘菜单已就绪 +xxx ms（构建 x ms）」「网络探测完成 xxx ms」两行，便于后续回归对比。
+
+## 18. 多目标游戏（1.8.0）
+
+1.7.x 的目标游戏只是一个自由输入的 `prompt.gameName`，识别区域与术语表全局唯一：换游戏就要重新框选区域、手工备份黑话表。1.8.0 把它改成「游戏档案」：
+
+- 配置模型：`AppSettings.Games`（`GamesOptions`）= `current`（当前游戏名）+ `list[]`（`GameProfile`）。每个 `GameProfile` 含 `name`、`region`（`RegionOptions`）、`glossary`（`GlossaryEntry[]`）。
+- 兼容入口：`AppSettings.Region` / `AppSettings.Glossary` 读写当前游戏档案，`PromptOptions` 中移除 `gameName` / `glossary`；它们都是 `[JsonIgnore]`，不产生重复落盘。
+- 内置「通用」（`Games.Generic = "通用"`）：`Normalize()` 保证它始终存在且排在列表首位、不可删除；英文界面显示为「General」。它的提示词不写具体作品名（见第 7 节）。
+- 切换语义：
+  - 设置页下拉框切换只改当前编辑草稿，点「保存」才落盘；切换后整页重建，因此术语表数量与识别区域标签立即跟随。
+  - 启动页下拉框切换立即 `SettingsStore.Save()`，并刷新启动页；若设置页正打开，`SettingsWindow.SyncGamesFrom()` 用深拷贝同步游戏列表与当前选择，避免设置页保存时把旧选择写回。
+  - `TrayApp` 的截图 / F9 / 术语表 / 选区都直接读当前游戏档案，因此切换后下一次热键即生效。
+- 游戏编辑器（`GameListWindow`）：新增 / 重命名 / 删除，内置「通用」行只读且无删除按钮；保存时校验重名（忽略大小写）、显示名冲突（例如英文界面下与 General 撞名）与已有游戏被清空的名称，新增空行则直接忽略。编辑器操作的是档案深拷贝，取消不会改动设置页草稿；在编辑器内保存只是回到设置页，最终仍由设置页「保存」落盘。
+- 旧配置迁移：`SettingsStore.Deserialize()` 检测原始 JSON 是否已有 `games`；没有则把旧的顶层 `region` 与 `prompt.gameName` / `prompt.glossary` 交给 `GamesOptions.FromLegacy()`：
+  - 自定义作品名 → 新建同名游戏档案并设为当前，旧区域与术语表归它；
+  - 旧默认作品名「战狗」或空名 → 数据并入「通用」，不额外建游戏。
+  迁移在读取阶段完成，不主动写盘；用户下一次保存（任一设置、选区、术语表、启动页切换）时才写成新格式。
+- 自检覆盖：默认「通用」、游戏增删改与每游戏数据隔离、序列化往返（派生属性不落盘）、旧配置迁移（自定义名与旧默认名两种）、提示词通用 / 具体作品两种写法。
+- 新增 `--demo-games <png>` 离屏演示，便于生成编辑器截图。
+
+## 19. 更新检查与发布命名（1.8.0）
+
+### 19.1 需求与原则
+
+- 只在**启动页**展示结果，**不弹窗**；发现新版本时给出 GitHub 发布页与 QQ 群两个入口。
+- 国内直连 `api.github.com` 经常被阻断、超时或触发速率限制，因此必须多更新源回退。
+- 只读取公开版本信息：不发 API Key、不发配置、不发截图、不落盘；自动检查默认关闭，可在设置页「关于」中开启。
+- 检查在后台异步执行，不阻塞启动页首帧；未完成时启动页显示「检查中…」。
+
+### 19.2 更新源与回退顺序
+
+`UpdateChecker.Sources` 固定为以下顺序，命中第一个可用结果即停止（后续源不再请求）：
+
+| 顺序 | 名称 | 地址 | 解析方式 |
+|---|---|---|---|
+| 1 | GitHub | `https://api.github.com/repos/ab-Royo/GameTrans/releases/latest` | Releases API JSON |
+| 2 | gh-proxy | `https://gh-proxy.com/` + GitHub API 地址 | 同上（镜像透传 JSON） |
+| 3 | Jina | `https://r.jina.ai/` + GitHub API 地址 | r.jina.ai 会把 JSON 包在 Markdown 里，截取最外层 `{...}` 再按 JSON 解析 |
+| 4 | jsDelivr | `https://data.jsdelivr.com/v1/packages/gh/ab-Royo/GameTrans` | 只返回 tag 列表；取最大 semver，并拼出 `/releases/tag/vX.Y.Z` 链接 |
+
+- 每个源独立超时 6 秒（`PerSourceTimeoutMs`），并复用同一个 `HttpClient`（`SocketsHttpHandler`，连接超时同为 6 秒）。
+- 4 个源都失败时返回 `UpdateStatus.Failed`，启动页显示简短提示并保留 GitHub / QQ 群入口；失败原因写入日志（含源名与耗时），界面不展示复杂错误。
+- 顺序与取舍：直连优先（有代理的用户最快）；镜像其次；jsDelivr 放最后，因为它只能拿到版本号、拿不到发布日期与更新说明，但它的可用性最好。
+
+### 19.3 版本比较与界面
+
+- `ParseVersion` 支持 `v1.8.0` / `1.8.0` / `v1.8.0-beta.1` / `1.8`，统一补零成四段 `Version` 后比较；无法识别的 tag 视为检查失败，避免误报。
+- 结果对象 `UpdateProbe` 只含 `Status` / `LatestVersion` / `ReleaseUrl` / `ReleaseTitle` / `Source` / `ElapsedMs` / `Error`，由 `TrayApp` 缓存在内存中：
+  - 自动检查每个进程最多一次（启动页回退不重复请求）；手动点「检查更新」或托盘菜单会强制重新检查；
+  - 设置页「关于」的 `behavior.checkUpdates` 控制自动检查，默认关闭；关闭时启动页显示「自动检查已关闭」，但「检查更新」链接和托盘菜单仍可用；
+  - 托盘菜单「检查更新…」会打开启动页并立即检查，结果同样只显示在启动页。
+- 启动页「更新」行：
+  - `检查中…` / `尚未检查` / `已是最新（当前版本）` / `检查失败（可稍后重试）`；
+  - 发现新版本时显示 `发现新版本 vX（当前 vY）`，并列出「GitHub 下载 ↗」与「QQ 群（点击复制群号）」两个入口；失败时也列出这两个入口，方便网络受限的用户手动确认。
+
+### 19.4 发布包命名
+
+- 版本号唯一来源仍是 `GameTrans.csproj` 的 `<Version>`（与 `AppInfo.Version` 保持一致）。
+- `scripts/publish.ps1` 通过 `dotnet msbuild -getProperty:Version` 读取版本号，发布后把 `GameTrans.exe` 重命名为 `GameTrans_v<版本>.exe`（如 `GameTrans_v1.8.0.exe`），自检也直接跑该文件。
+- GitHub Actions（`.github/workflows/build.yml`）做同样处理：发布后重命名、自检、上传 artifact `GameTrans_v<版本>-win-x64`。上传 GitHub Release 时保持同一文件名，方便更新检查的版本号与文件名对应。
+- 程序内部仍以 `GameTrans.exe` 作为进程名 / 单实例互斥体名，重命名只影响外层发布文件，不影响运行逻辑与 `--selftest` 等参数。
+
+### 19.5 自检覆盖
+
+- 版本解析：`v` 前缀、两段 / 三段 / 四段版本、预发布标签、非法标签。
+- 版本比较：`1.9.0 > 1.8.0`、`1.10.0 > 1.9.9`、同版本不更新、非法 tag 不误报。
+- GitHub API JSON / Jina 包装文本 / jsDelivr tag 列表三条解析路径，以及更新源数量与必要镜像是否存在。
+- 启动页更新状态展示：检查中 / 发现新版本（含两个入口）/ 已是最新（不显示入口）/ 检查失败（保留入口）。
+- 版本号一致性：`AppInfo.Version` 必须与程序集版本（来自 csproj `<Version>`）一致，保证关于页、更新比较与 `GameTrans_v<版本>.exe` 发布文件名使用的是同一个版本号。
+
+## 20. 多显示器窗口定位（1.8.0）
+
+背景：在第二块屏幕启动程序后打开设置页，设置窗口上部会跑到屏幕外，标题栏无法点击。原因是固定尺寸窗口（设置页 780 × 830 DIP）在高缩放的小屏上可能高于显示器工作区：例如 1080p @150% 时工作区只有约 720 DIP 高，`WindowStartupLocation.CenterScreen` 仍按整窗居中，顶部就落到屏幕上方；WPF 的 `CenterScreen` 在多显示器下也不保证落在用户点击的屏幕上。
+
+修复（`UI/WindowPlacement.cs`）：
+
+1. 窗口 `Loaded` 后，用 `GetCursorPos` + `MonitorFromPoint(MONITOR_DEFAULTTONEAREST)` 找到鼠标所在显示器（用户刚在启动页上点「设置」，鼠标就在目标屏幕上）。
+2. `GetMonitorInfo` 取该显示器的 `rcWork`（已扣除任务栏），`GetDpiForMonitor(MDT_EFFECTIVE_DPI)` 取缩放；`shcore` / `GetDpiForWindow` 不可用时回落到 100%。
+3. 按目标显示器缩放把 WPF 的 DIP 窗口尺寸换算为物理像素，夹紧到工作区（保留 12 DIP 边距），必要时先放宽 `MinWidth` / `MinHeight`，避免布局把窗口顶回原尺寸。
+4. 用物理像素 `SetWindowPos(SWP_NOZORDER | SWP_NOACTIVATE)` 在工作区居中，并同步 `Window.Width/Height`。物理像素定位与截图 / 选区 / 输入框使用同一套坐标，避免逐显示器 DPI 下的偏移。
+
+应用范围：`SettingsWindow`、`GlossaryWindow`、`GameListWindow`。输入框与叠加层本来就有各自的按区域 / 工作区定位逻辑，不重复处理；启动页使用 `SizeToContent.Height`，高度不足以溢出常见工作区，暂不处理。

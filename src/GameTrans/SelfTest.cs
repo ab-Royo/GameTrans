@@ -58,6 +58,10 @@ internal static class SelfTest
             if (s.Behavior.SimulateInput) throw new Exception("模拟输入默认应关闭");
             if (!s.Behavior.CopyInputResult) throw new Exception("F9 默认应自动复制到剪贴板");
             if (!s.Overlay.ExcludeFromCapture) throw new Exception("叠加层默认应从截图 / 录制中排除");
+            if (s.Behavior.CheckUpdates) throw new Exception("启动时自动检查更新默认应关闭");
+            if (s.Games.Current != Games.Generic) throw new Exception("默认目标游戏应为「通用」");
+            if (s.Games.List.Count != 1 || !s.Games.List[0].IsGeneric)
+                throw new Exception("默认应只内置一个「通用」游戏");
 
             var json = JsonSerializer.Serialize(s, AppSettings.JsonOpts);
             var back = JsonSerializer.Deserialize<AppSettings>(json, AppSettings.JsonOpts)
@@ -81,6 +85,288 @@ internal static class SelfTest
             s.Overlay.ExcludeFromCapture = true;
 
             File.WriteAllText(Path.Combine(outDir, "settings.sample.json"), json);
+        });
+
+        Step("目标游戏与每游戏保存的区域 / 术语表", () =>
+        {
+            var s = new AppSettings();
+            s.Normalize();
+            if (s.Games.Current != Games.Generic) throw new Exception("默认当前游戏应为通用");
+
+            var apex = s.Games.Add("Apex");
+            s.Games.Add("LOL");
+            if (s.Games.List.Count != 3) throw new Exception("新增游戏后数量异常: " + s.Games.List.Count);
+            if (!ReferenceEquals(s.Games.Add("apex"), apex)) throw new Exception("重名新增应复用已有游戏");
+
+            // Apex：设置自己的区域与术语表
+            if (!s.Games.SetCurrent("Apex")) throw new Exception("切换到 Apex 失败");
+            s.Region.HasRegion = true;
+            s.Region.Left = 100;
+            s.Region.Top = 200;
+            s.Region.Right = 500;
+            s.Region.Bottom = 340;
+            s.Glossary.Add(new GlossaryEntry { Term = "烤肠", Meaning = "敌方狙击手" });
+            s.Normalize();
+            if (!s.Region.IsUsable || s.Region.Width != 400) throw new Exception("Apex 区域未保存");
+            if (s.Glossary.Count != 1) throw new Exception("Apex 术语表未保存");
+
+            // LOL：区域与术语表互相隔离
+            if (!s.Games.SetCurrent("LOL")) throw new Exception("切换到 LOL 失败");
+            if (s.Region.IsUsable || s.Region.Width != 0) throw new Exception("LOL 不应继承 Apex 的区域");
+            if (s.Glossary.Count != 0) throw new Exception("LOL 不应继承 Apex 的术语表");
+            s.Glossary.Add(new GlossaryEntry { Term = "GG", Meaning = "打完这局" });
+
+            // 切回 Apex：数据仍在
+            s.Games.SetCurrent("Apex");
+            if (s.Region.Width != 400) throw new Exception("切回 Apex 后区域丢失");
+            if (s.Glossary.Count != 1 || s.Glossary[0].Term != "烤肠") throw new Exception("切回 Apex 后术语表丢失");
+            s.Normalize();
+
+            // 序列化往返：游戏、当前选择、各自区域 / 术语表都要保留，派生属性不落盘
+            var round = JsonSerializer.Serialize(s, AppSettings.JsonOpts);
+            var back = JsonSerializer.Deserialize<AppSettings>(round, AppSettings.JsonOpts)
+                       ?? throw new Exception("游戏配置反序列化失败");
+            back.Normalize();
+            if (back.Games.Current != "Apex") throw new Exception("当前游戏未往返: " + back.Games.Current);
+            var apexBack = back.Games.Find("Apex");
+            if (apexBack == null) throw new Exception("游戏列表未往返");
+            if (!apexBack.Region.IsUsable || apexBack.Region.Width != 400)
+                throw new Exception("每游戏区域未往返");
+            if (apexBack.Glossary.Count != 1 || apexBack.Glossary[0].Term != "烤肠")
+                throw new Exception("每游戏术语表未往返");
+            if (round.Contains("displayName", StringComparison.Ordinal) ||
+                round.Contains("currentProfile", StringComparison.Ordinal))
+                throw new Exception("派生属性不应写入配置");
+            File.WriteAllText(Path.Combine(outDir, "settings.games.sample.json"), round);
+
+            // 通用不可删除，其它可删除（删除当前游戏时回落到通用）
+            if (s.Games.Remove(Games.Generic)) throw new Exception("内置「通用」不应被删除");
+            if (!s.Games.Remove("LOL")) throw new Exception("删除 LOL 失败");
+            if (s.Games.Find("LOL") != null) throw new Exception("LOL 删除后仍存在");
+            s.Games.SetCurrent("Apex");
+            if (!s.Games.Remove("Apex")) throw new Exception("删除当前游戏失败");
+            if (s.Games.Current != Games.Generic) throw new Exception("删除当前游戏后应回落到通用");
+
+            // 归一化：去空、去重、内置置顶
+            var messy = new GamesOptions();
+            messy.List.Add(new GameProfile { Name = "B" });
+            messy.List.Add(new GameProfile { Name = "b" });
+            messy.List.Add(new GameProfile { Name = "  " });
+            messy.List.Add(new GameProfile { Name = Games.Generic });
+            messy.Current = "b";
+            messy.Normalize();
+            if (messy.List.Count != 2) throw new Exception("游戏列表去重异常: " + messy.List.Count);
+            if (!messy.List[0].IsGeneric) throw new Exception("内置「通用」应置顶");
+            if (messy.Current != "B") throw new Exception("当前游戏名称未归一化: " + messy.Current);
+        });
+
+        Step("旧版单一目标游戏配置迁移", () =>
+        {
+            const string legacy = """
+            {
+              "ui": { "language": "zh" },
+              "api": { "site": "cn", "model": "deepseek-flash" },
+              "prompt": {
+                "gameName": "Apex",
+                "sourceLanguage": "auto",
+                "targetLanguage": "zh",
+                "inputSourceLanguage": "zh",
+                "inputTargetLanguage": "en",
+                "outputMode": "translated",
+                "glossary": [ { "term": "B点", "meaning": "地图西侧的占领点" } ]
+              },
+              "region": { "hasRegion": true, "left": 10, "top": 20, "right": 410, "bottom": 150 }
+            }
+            """;
+
+            var s = SettingsStore.Deserialize(legacy) ?? throw new Exception("旧配置迁移失败");
+            if (s.Games.Current != "Apex") throw new Exception("自定义作品名应迁移为当前游戏: " + s.Games.Current);
+            if (s.Games.List.Count != 2) throw new Exception("迁移后应包含「通用」与自定义游戏");
+            if (!s.Region.IsUsable || s.Region.Width != 400) throw new Exception("旧区域未迁移到自定义游戏");
+            if (s.Glossary.Count != 1) throw new Exception("旧术语表未迁移到自定义游戏");
+
+            var legacyDefault = legacy.Replace("\"gameName\": \"Apex\"", "\"gameName\": \"战狗\"");
+            var d = SettingsStore.Deserialize(legacyDefault) ?? throw new Exception("旧默认作品名迁移失败");
+            if (d.Games.Current != Games.Generic) throw new Exception("旧默认作品名应并入「通用」: " + d.Games.Current);
+            if (d.Games.List.Count != 1) throw new Exception("旧默认作品名不应额外新建游戏");
+            if (!d.Region.IsUsable || d.Glossary.Count != 1) throw new Exception("旧默认作品数据未并入通用");
+
+            // 新格式再次读取时不应重复迁移
+            var migratedJson = JsonSerializer.Serialize(s, AppSettings.JsonOpts);
+            var again = SettingsStore.Deserialize(migratedJson) ?? throw new Exception("新格式读取失败");
+            if (again.Games.List.Count != 2 || again.Games.Current != "Apex")
+                throw new Exception("新格式配置被重复迁移: " + again.Games.Current);
+        });
+
+        Step("提示词目标游戏（通用 / 具体作品）", () =>
+        {
+            var generic = new AppSettings();
+            generic.Normalize();
+            var genericSystem = Prompts.System(generic);
+            var genericText = Prompts.TextSystem(generic);
+            if (!genericSystem.Contains("PC 游戏", StringComparison.Ordinal))
+                throw new Exception("「通用」画面翻译提示词缺少通用表述");
+            if (genericSystem.Contains("《通用》", StringComparison.Ordinal) ||
+                genericText.Contains("《通用》", StringComparison.Ordinal))
+                throw new Exception("「通用」不应作为作品名写入提示词");
+
+            var named = new AppSettings();
+            named.Games.Add("Apex");
+            named.Games.SetCurrent("Apex");
+            named.Normalize();
+            if (!Prompts.System(named).Contains("《Apex》", StringComparison.Ordinal))
+                throw new Exception("具体作品名未写入画面翻译提示词");
+            if (!Prompts.TextSystem(named).Contains("《Apex》", StringComparison.Ordinal))
+                throw new Exception("具体作品名未写入 F9 提示词");
+
+            File.WriteAllText(Path.Combine(outDir, "prompt.games.txt"),
+                "== 通用 · 画面翻译 ==\n" + genericSystem +
+                "\n\n== Apex · 画面翻译 ==\n" + Prompts.System(named));
+        });
+
+        Step("更新检查解析与版本比较", () =>
+        {
+            if (UpdateChecker.ParseVersion("v1.8.0") != new Version(1, 8, 0, 0))
+                throw new Exception("v1.8.0 版本解析异常");
+            if (UpdateChecker.ParseVersion("1.8") != new Version(1, 8, 0, 0))
+                throw new Exception("1.8 版本解析异常");
+            if (UpdateChecker.ParseVersion("v1.8.0-beta.1") != new Version(1, 8, 0, 0))
+                throw new Exception("预发布 tag 解析异常");
+            if (UpdateChecker.ParseVersion("latest") != null)
+                throw new Exception("非法版本号不应解析成功");
+
+            if (!UpdateChecker.IsNewer("v1.9.0", "1.8.0")) throw new Exception("1.9.0 应识别为更新");
+            if (UpdateChecker.IsNewer("1.7.9", "1.8.0")) throw new Exception("1.7.9 不应识别为更新");
+            if (UpdateChecker.IsNewer("v1.8.0", "1.8.0")) throw new Exception("同版本不应识别为更新");
+            if (!UpdateChecker.IsNewer("v1.10.0", "1.9.9")) throw new Exception("1.10.0 应高于 1.9.9");
+            if (UpdateChecker.IsNewer("bad", "1.8.0")) throw new Exception("非法 tag 不应识别为更新");
+
+            const string gitHubJson = """
+            {
+              "tag_name": "v9.9.9",
+              "html_url": "https://github.com/ab-Royo/GameTrans/releases/tag/v9.9.9",
+              "name": "9.9.9：示例更新",
+              "body": "示例更新说明"
+            }
+            """;
+            var release = UpdateChecker.ParseGitHubJson(gitHubJson)
+                          ?? throw new Exception("GitHub API JSON 解析失败");
+            if (release.Version != "v9.9.9") throw new Exception("tag 解析异常: " + release.Version);
+            if (!release.Url.EndsWith("/tag/v9.9.9", StringComparison.Ordinal))
+                throw new Exception("Release 链接解析异常: " + release.Url);
+
+            var jina = "Title: \n\nMarkdown Content:\n" + gitHubJson + "\n\n尾部说明";
+            if (UpdateChecker.ParseJinaReader(jina)?.Version != "v9.9.9")
+                throw new Exception("Jina 输出解析失败");
+
+            const string jsDelivrJson = """
+            { "versions": [ { "version": "1.6.0" }, { "version": "1.10.0" }, { "version": "1.9.9" } ] }
+            """;
+            var fallback = UpdateChecker.ParseJsDelivr(jsDelivrJson)
+                           ?? throw new Exception("jsDelivr 版本列表解析失败");
+            if (fallback.Version != "1.10.0")
+                throw new Exception("jsDelivr 最大版本选择异常: " + fallback.Version);
+            if (!fallback.Url.EndsWith("/tag/v1.10.0", StringComparison.Ordinal))
+                throw new Exception("jsDelivr Release 链接异常: " + fallback.Url);
+
+            if (UpdateChecker.Sources.Length < 4) throw new Exception("更新源数量不足");
+            if (UpdateChecker.Sources[0].Name != "GitHub") throw new Exception("首个更新源应为 GitHub 直连");
+            if (!UpdateChecker.Sources.Any(src => src.Url.Contains("gh-proxy.com", StringComparison.Ordinal)))
+                throw new Exception("缺少 gh-proxy 镜像源");
+            if (!UpdateChecker.Sources.Any(src => src.Url.Contains("r.jina.ai", StringComparison.Ordinal)))
+                throw new Exception("缺少 Jina 镜像源");
+            if (!UpdateChecker.Sources.Any(src => src.Url.Contains("data.jsdelivr.com", StringComparison.Ordinal)))
+                throw new Exception("缺少 jsDelivr 兜底源");
+
+            File.WriteAllText(Path.Combine(outDir, "update.sample.txt"),
+                "sources:\n" +
+                string.Join("\n", UpdateChecker.Sources.Select(s => $"- {s.Name}: {s.Url}")) +
+                "\n\nlatest=9.9.9 url=" + release.Url +
+                "\njsDelivr latest=" + fallback.Version);
+        });
+
+        Step("启动页更新状态展示（不弹窗）", () =>
+        {
+            Loc.SetLanguage(Loc.Chinese);
+            var s = new AppSettings();
+            s.Normalize();
+            var w = new StartupWindow(s, _ => { }, () => { }, () => { }, () => { }, () => { }, _ => { });
+
+            w.SetUpdateChecking();
+            if (!w.UpdateTextForTest.Contains("检查中", StringComparison.Ordinal))
+                throw new Exception("检查中状态未显示: " + w.UpdateTextForTest);
+
+            w.SetUpdate(new UpdateProbe
+            {
+                Status = UpdateStatus.NewVersion,
+                LatestVersion = "v9.9.9",
+                ReleaseUrl = AppLinks.Releases + "/tag/v9.9.9",
+                ReleaseTitle = "9.9.9：示例更新",
+            });
+            if (!w.UpdateTextForTest.Contains("v9.9.9", StringComparison.Ordinal))
+                throw new Exception("新版本号未显示: " + w.UpdateTextForTest);
+            if (w.UpdateLinksVisibilityForTest != Visibility.Visible || w.UpdateLinkCountForTest < 2)
+                throw new Exception("新版本应显示 GitHub 与 QQ 群两个更新入口");
+            if (!w.UpdateTextForTest.Contains("当前", StringComparison.Ordinal))
+                throw new Exception("新版本提示缺少当前版本: " + w.UpdateTextForTest);
+
+            w.SetUpdate(new UpdateProbe { Status = UpdateStatus.UpToDate });
+            if (!w.UpdateTextForTest.Contains("已是最新", StringComparison.Ordinal))
+                throw new Exception("已是最新状态未显示: " + w.UpdateTextForTest);
+            if (w.UpdateLinksVisibilityForTest != Visibility.Collapsed)
+                throw new Exception("已是最新时不应显示更新入口");
+
+            w.SetUpdate(UpdateProbe.Failed("network unavailable"));
+            if (!w.UpdateTextForTest.Contains("检查失败", StringComparison.Ordinal))
+                throw new Exception("检查失败状态未显示: " + w.UpdateTextForTest);
+            if (w.UpdateLinksVisibilityForTest != Visibility.Visible || w.UpdateLinkCountForTest < 2)
+                throw new Exception("检查失败时也应给出 GitHub / QQ 群入口");
+
+            w.Close();
+        });
+
+        Step("版本号一致性（界面 / 程序集 / 发布包名）", () =>
+        {
+            var expected = UpdateChecker.ParseVersion(AppInfo.Version)
+                           ?? throw new Exception("AppInfo.Version 不是合法版本号: " + AppInfo.Version);
+            var assembly = typeof(AppInfo).Assembly.GetName().Version
+                           ?? throw new Exception("无法读取程序集版本");
+            var actual = new Version(assembly.Major, assembly.Minor,
+                Math.Max(0, assembly.Build), Math.Max(0, assembly.Revision));
+            if (expected != actual)
+                throw new Exception($"AppInfo.Version={AppInfo.Version} 与程序集版本 {assembly} 不一致");
+
+            // 发布脚本用 csproj 的 <Version> 生成 GameTrans_v<版本>.exe；这里保证同一次构建里
+            // 发布文件名、关于页与更新比较使用同一个版本号。
+            File.WriteAllText(Path.Combine(outDir, "version.sample.txt"),
+                $"AppInfo.Version={AppInfo.Version}\n" +
+                $"assembly={assembly}\n" +
+                $"release file name=GameTrans_v{AppInfo.Version}.exe");
+        });
+
+        Step("多显示器窗口工作区夹紧（设置页不越界）", () =>
+        {
+            // 1080p 100% 的第二屏：设置窗口 780x830 放得下，应居中在第二屏工作区。
+            var normal = WindowPlacement.Fit(2560, 232, 1920, 1032, 780, 830, 12);
+            if (normal.Width != 780 || normal.Height != 830)
+                throw new Exception("工作区足够时不应缩小窗口: " + normal);
+            if (normal.Left != 2560 + (1920 - 780) / 2 || normal.Top != 232 + (1032 - 830) / 2)
+                throw new Exception("第二屏居中位置异常: " + normal);
+
+            // 1080p @150%：工作区物理高约 1040px，830 DIP 的窗口约 1245px，必须缩到工作区内。
+            var highDpi = WindowPlacement.Fit(0, 0, 1920, 1040, (int)Math.Round(780 * 1.5), (int)Math.Round(830 * 1.5), 18);
+            if (highDpi.Height > 1040 - 18 * 2 || highDpi.Top < 0)
+                throw new Exception("高缩放下窗口顶部仍可能越界: " + highDpi);
+            if (highDpi.Left < 0 || highDpi.Top < 0)
+                throw new Exception("窗口位置出现负坐标: " + highDpi);
+
+            // 工作量极端不足（窗口比工作区还大）时也不能出现负坐标或越界。
+            var tiny = WindowPlacement.Fit(-1920, 0, 1280, 720, 3000, 3000, 16);
+            if (tiny.Left < -1920 || tiny.Top < 0 || tiny.Width > 1280 || tiny.Height > 720)
+                throw new Exception("工作区小于窗口时夹紧异常: " + tiny);
+
+            File.WriteAllText(Path.Combine(outDir, "window-placement.sample.txt"),
+                $"second-monitor={normal}\nhigh-dpi={highDpi}\ntiny={tiny}");
         });
 
         Step("管理员权限检测与模拟输入提示", () =>
@@ -502,7 +788,7 @@ internal static class SelfTest
         Step("术语表提示词注入", () =>
         {
             var s = new AppSettings();
-            s.Prompt.Glossary = new List<GlossaryEntry>
+            s.Glossary = new List<GlossaryEntry>
             {
                 new() { Term = "烤肠", Meaning = "敌方狙击手" },
                 new() { Term = "B点", Meaning = "地图西侧的占领点 B" },

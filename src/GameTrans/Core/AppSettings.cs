@@ -10,8 +10,26 @@ public sealed class AppSettings
     public PromptOptions Prompt { get; set; } = new();
     public OverlayOptions Overlay { get; set; } = new();
     public HotkeyOptions Hotkeys { get; set; } = new();
-    public RegionOptions Region { get; set; } = new();
     public BehaviorOptions Behavior { get; set; } = new();
+
+    /// <summary>目标游戏列表与当前选择；识别区域、术语表按游戏分别保存。</summary>
+    public GamesOptions Games { get; set; } = new();
+
+    /// <summary>当前目标游戏档案。</summary>
+    [JsonIgnore]
+    public GameProfile CurrentGame => Games.CurrentProfile;
+
+    /// <summary>当前游戏的识别区域（旧代码的便捷入口，读写都落到当前游戏档案）。</summary>
+    [JsonIgnore]
+    public RegionOptions Region => CurrentGame.Region;
+
+    /// <summary>当前游戏的术语表（旧代码的便捷入口，读写都落到当前游戏档案）。</summary>
+    [JsonIgnore]
+    public List<GlossaryEntry> Glossary
+    {
+        get => CurrentGame.Glossary;
+        set => CurrentGame.Glossary = value ?? new List<GlossaryEntry>();
+    }
 
     public static JsonSerializerOptions JsonOpts { get; } = new()
     {
@@ -35,7 +53,6 @@ public sealed class AppSettings
         Api.TimeoutSeconds = Math.Clamp(Api.TimeoutSeconds, 5, 300);
         if (Api.Detail is not ("high" or "low" or "original" or "auto")) Api.Detail = "high";
 
-        if (string.IsNullOrWhiteSpace(Prompt.GameName)) Prompt.GameName = "战狗";
         Prompt.SourceLanguage = Languages.NormalizeSource(Prompt.SourceLanguage);
         Prompt.TargetLanguage = Languages.NormalizeTarget(Prompt.TargetLanguage);
         Prompt.InputSourceLanguage = Languages.NormalizeSource(Prompt.InputSourceLanguage);
@@ -43,16 +60,6 @@ public sealed class AppSettings
         if (string.IsNullOrWhiteSpace(Prompt.TargetLanguage)) Prompt.TargetLanguage = Languages.Chinese;
         if (string.IsNullOrWhiteSpace(Prompt.InputSourceLanguage)) Prompt.InputSourceLanguage = Languages.Chinese;
         if (string.IsNullOrWhiteSpace(Prompt.InputTargetLanguage)) Prompt.InputTargetLanguage = Languages.English;
-        Prompt.Glossary ??= new List<GlossaryEntry>();
-        Prompt.Glossary = Prompt.Glossary
-            .Where(g => g != null && !string.IsNullOrWhiteSpace(g.Term))
-            .Take(200)
-            .ToList();
-        foreach (var g in Prompt.Glossary)
-        {
-            g.Term = g.Term.Trim();
-            g.Meaning = (g.Meaning ?? "").Trim();
-        }
         if (string.IsNullOrWhiteSpace(Prompt.SourceLanguage)) Prompt.SourceLanguage = Languages.Auto;
         if (Prompt.OutputMode is not ("translated" or "bilingual" or "ocr")) Prompt.OutputMode = "translated";
 
@@ -74,7 +81,8 @@ public sealed class AppSettings
         if (Hotkeys.InputVk == 0) Hotkeys.InputVk = 0x78;         // F9
         if (Hotkeys.RegionVk == 0) Hotkeys.RegionMods = 0;        // 0 = 未绑定，保持可选
 
-        if (Region.HasRegion) Region.Normalize();
+        Games ??= new GamesOptions();
+        Games.Normalize();
     }
 }
 
@@ -105,9 +113,6 @@ public sealed class ApiOptions
 
 public sealed class PromptOptions
 {
-    /// <summary>目标游戏，会写进提示词，用于术语与语气。</summary>
-    public string GameName { get; set; } = "战狗";
-
     /// <summary>auto 或具体语言代码（zh/en/ko/ja/ru）。</summary>
     public string SourceLanguage { get; set; } = Languages.Auto;
 
@@ -119,9 +124,6 @@ public sealed class PromptOptions
 
     /// <summary>F9 输入翻译的目标语言（默认英文）。</summary>
     public string InputTargetLanguage { get; set; } = Languages.English;
-
-    /// <summary>黑话/术语对照表，注入提示词作为翻译依据。</summary>
-    public List<GlossaryEntry> Glossary { get; set; } = new();
 
     /// <summary>translated=仅译文；bilingual=原文+译文；ocr=仅识别。</summary>
     public string OutputMode { get; set; } = "translated";
@@ -228,6 +230,12 @@ public sealed class BehaviorOptions
     /// <summary>启动时显示启动页。</summary>
     public bool ShowStartupWindow { get; set; } = true;
 
+    /// <summary>
+    /// 打开启动页时在后台检查 GitHub Releases 是否有新版本（默认关闭）。
+    /// 只请求公开版本号，不上传本地数据；结果只在启动页显示，不弹窗。
+    /// </summary>
+    public bool CheckUpdates { get; set; }
+
     /// <summary>F9 输入框的不透明度。</summary>
     public double InputOpacity { get; set; } = 0.88;
 
@@ -251,6 +259,226 @@ public sealed class GlossaryEntry
 
     /// <summary>它在游戏里的实际含义（中文说明）。</summary>
     public string Meaning { get; set; } = "";
+}
+
+/// <summary>内置游戏与旧版默认作品名的判定常量。</summary>
+public static class Games
+{
+    /// <summary>内置的「通用」游戏：所有未单独建档的作品都用它，不可删除。</summary>
+    public const string Generic = "通用";
+
+    /// <summary>1.7.x 及更早版本的默认目标作品名；升级时其区域与术语表并入「通用」。</summary>
+    public const string LegacyDefaultName = "战狗";
+
+    /// <summary>游戏名称长度上限，避免超长名称撑破下拉框 / 编辑器。</summary>
+    public const int MaxNameLength = 40;
+
+    public static bool IsGeneric(string? name) =>
+        string.Equals((name ?? "").Trim(), Generic, StringComparison.Ordinal);
+
+    public static bool IsLegacyDefault(string? name) =>
+        string.Equals((name ?? "").Trim(), LegacyDefaultName, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>单个目标游戏的档案：该游戏独立的识别区域与术语表。</summary>
+public sealed class GameProfile
+{
+    public string Name { get; set; } = "";
+
+    /// <summary>该游戏的识别区域；不同游戏互不影响。</summary>
+    public RegionOptions Region { get; set; } = new();
+
+    /// <summary>该游戏的黑话 / 术语对照表，注入提示词。</summary>
+    public List<GlossaryEntry> Glossary { get; set; } = new();
+
+    [JsonIgnore]
+    public bool IsGeneric => Games.IsGeneric(Name);
+
+    /// <summary>界面显示名（内置「通用」随界面语言显示）。</summary>
+    [JsonIgnore]
+    public string DisplayName => IsGeneric ? Loc.T("通用", "General") : Name;
+
+    /// <summary>夹紧并清理该游戏的数据，避免手改配置导致崩溃。</summary>
+    public void Normalize()
+    {
+        Region ??= new RegionOptions();
+        if (Region.HasRegion) Region.Normalize();
+
+        Glossary ??= new List<GlossaryEntry>();
+        Glossary = Glossary
+            .Where(g => g != null && !string.IsNullOrWhiteSpace(g.Term))
+            .Take(200)
+            .ToList();
+        foreach (var g in Glossary)
+        {
+            g.Term = g.Term.Trim();
+            g.Meaning = (g.Meaning ?? "").Trim();
+        }
+    }
+
+    public GameProfile Clone()
+    {
+        var region = Region ?? new RegionOptions();
+        return new GameProfile
+        {
+            Name = Name,
+            Region = new RegionOptions
+            {
+                HasRegion = region.HasRegion,
+                Left = region.Left,
+                Top = region.Top,
+                Right = region.Right,
+                Bottom = region.Bottom,
+            },
+            Glossary = (Glossary ?? new List<GlossaryEntry>())
+                .Select(g => new GlossaryEntry { Term = g.Term, Meaning = g.Meaning })
+                .ToList(),
+        };
+    }
+}
+
+/// <summary>游戏编辑器返回的结果：编辑后的游戏列表与（重命名 / 删除后）当前游戏。</summary>
+public sealed class GamesEditResult
+{
+    public required List<GameProfile> Games { get; init; }
+    public required string Current { get; init; }
+}
+
+/// <summary>目标游戏列表与当前选择。</summary>
+public sealed class GamesOptions
+{
+    public string Current { get; set; } = Games.Generic;
+
+    public List<GameProfile> List { get; set; } = new();
+
+    /// <summary>当前游戏档案；列表损坏时自动补回内置「通用」。</summary>
+    [JsonIgnore]
+    public GameProfile CurrentProfile
+    {
+        get
+        {
+            List ??= new List<GameProfile>();
+            var profile = Find(Current);
+            if (profile != null) return profile;
+            profile = Find(Games.Generic);
+            if (profile == null)
+            {
+                profile = new GameProfile { Name = Games.Generic };
+                List.Insert(0, profile);
+            }
+
+            Current = profile.Name;
+            return profile;
+        }
+    }
+
+    /// <summary>按名称查找游戏（忽略首尾空白与大小写）。</summary>
+    public GameProfile? Find(string? name)
+    {
+        var key = (name ?? "").Trim();
+        if (key.Length == 0) return null;
+        return List?.FirstOrDefault(g => g != null &&
+            string.Equals(g.Name, key, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>切换当前游戏；返回是否真的发生变化。</summary>
+    public bool SetCurrent(string? name)
+    {
+        var profile = Find(name);
+        if (profile == null) return false;
+        if (string.Equals(Current, profile.Name, StringComparison.Ordinal)) return false;
+        Current = profile.Name;
+        return true;
+    }
+
+    /// <summary>新增游戏（重名时直接返回已有档案）。</summary>
+    public GameProfile Add(string name)
+    {
+        var trimmed = (name ?? "").Trim();
+        if (trimmed.Length == 0) trimmed = Games.Generic;
+        var existing = Find(trimmed);
+        if (existing != null) return existing;
+        var profile = new GameProfile { Name = trimmed };
+        List.Add(profile);
+        return profile;
+    }
+
+    /// <summary>删除游戏（内置「通用」不可删除）；返回是否删除成功。</summary>
+    public bool Remove(string name)
+    {
+        if (Games.IsGeneric(name)) return false;
+        var profile = Find(name);
+        if (profile == null) return false;
+        List.Remove(profile);
+        if (string.Equals(Current, profile.Name, StringComparison.Ordinal)) Current = Games.Generic;
+        return true;
+    }
+
+    /// <summary>清理列表：去空、去重、内置「通用」置顶，并校正当前选择。</summary>
+    public void Normalize()
+    {
+        List ??= new List<GameProfile>();
+        var cleaned = new List<GameProfile>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var profile in List)
+        {
+            if (profile == null) continue;
+            profile.Name = (profile.Name ?? "").Trim();
+            if (profile.Name.Length == 0) continue;
+            if (profile.Name.Length > Games.MaxNameLength)
+                profile.Name = profile.Name[..Games.MaxNameLength].Trim();
+            if (Games.IsGeneric(profile.Name)) profile.Name = Games.Generic;
+            if (!seen.Add(profile.Name)) continue;
+            profile.Normalize();
+            cleaned.Add(profile);
+        }
+
+        List = cleaned;
+        var generic = List.FirstOrDefault(g => Games.IsGeneric(g.Name));
+        if (generic == null)
+        {
+            generic = new GameProfile { Name = Games.Generic };
+            List.Insert(0, generic);
+        }
+        else
+        {
+            List.Remove(generic);
+            List.Insert(0, generic);
+        }
+
+        Current = (Find(Current) ?? generic).Name;
+    }
+
+    /// <summary>
+    /// 把 1.7.x 及更早版本的单一「目标作品」配置迁移为游戏列表：
+    /// 自定义作品名新建一个游戏档案，旧的默认作品名 / 空名并入内置「通用」。
+    /// </summary>
+    public static GamesOptions FromLegacy(string? gameName, RegionOptions? region, List<GlossaryEntry>? glossary)
+    {
+        var games = new GamesOptions();
+        var generic = new GameProfile { Name = Games.Generic };
+        games.List.Add(generic);
+
+        var name = (gameName ?? "").Trim();
+        if (name.Length > 0 && !Games.IsGeneric(name) && !Games.IsLegacyDefault(name))
+        {
+            games.List.Add(new GameProfile
+            {
+                Name = name,
+                Region = region ?? new RegionOptions(),
+                Glossary = glossary ?? new List<GlossaryEntry>(),
+            });
+            games.Current = name;
+        }
+        else
+        {
+            generic.Region = region ?? new RegionOptions();
+            generic.Glossary = glossary ?? new List<GlossaryEntry>();
+            games.Current = Games.Generic;
+        }
+
+        return games;
+    }
 }
 
 public static class KeyName

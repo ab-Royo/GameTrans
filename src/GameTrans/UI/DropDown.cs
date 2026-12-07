@@ -10,8 +10,8 @@ namespace GameTrans.UI;
 /// </summary>
 public sealed class DropDown : Button
 {
-    private readonly string[] _items;
-    private readonly Action<string> _onChange;
+    private string[] _items;
+    private readonly Action<string>? _onChange;
     private readonly Popup _popup;
     private readonly StackPanel _list;
 
@@ -20,11 +20,10 @@ public sealed class DropDown : Button
     public DropDown(IEnumerable<string> items, string selected, Action<string> onChange,
         double width = 160)
     {
-        _items = items.ToArray();
+        _items = Array.Empty<string>();
         _onChange = onChange;
-        Value = _items.Contains(selected) ? selected : (_items.FirstOrDefault() ?? "");
+        Value = "";
 
-        Content = Value + "   ▾";
         MinWidth = width;
         HorizontalContentAlignment = HorizontalAlignment.Left;
         Padding = new Thickness(10, 6, 10, 6);
@@ -54,8 +53,21 @@ public sealed class DropDown : Button
             },
         };
 
-        RebuildList();
+        SetItems(items, selected);
         Click += (_, _) => _popup.IsOpen = !_popup.IsOpen;
+    }
+
+    /// <summary>
+    /// 替换下拉项（目标游戏等列表会随编辑变化）。不触发 <c>onChange</c>，仅更新显示与可选项。
+    /// </summary>
+    public void SetItems(IEnumerable<string> items, string? selected = null)
+    {
+        _items = items.ToArray();
+        if (!string.IsNullOrEmpty(selected) && _items.Contains(selected)) Value = selected;
+        else if (!_items.Contains(Value)) Value = _items.FirstOrDefault() ?? "";
+        Content = Value + "   ▾";
+        _popup.IsOpen = false;
+        RebuildList();
     }
 
     private void RebuildList()
@@ -82,7 +94,7 @@ public sealed class DropDown : Button
                 Content = Value + "   ▾";
                 _popup.IsOpen = false;
                 RebuildList();
-                _onChange(Value);
+                _onChange?.Invoke(Value);
             };
             _list.Children.Add(b);
         }

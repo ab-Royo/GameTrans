@@ -26,6 +26,12 @@ public sealed class TrayApp : IDisposable
     /// <summary>最近一次网络探测结果，用于启动页与托盘菜单展示。</summary>
     private NetworkProbe? _networkProbe;
 
+    /// <summary>最近一次更新检查结果，用于启动页展示。</summary>
+    private UpdateProbe? _updateProbe;
+
+    /// <summary>进行中的更新检查任务：手动重试时复用，避免同时发起多次请求。</summary>
+    private Task<UpdateProbe?>? _updateTask;
+
     /// <summary>进行中的探测任务：重复调用时复用，避免同时发起多次 DNS / TCP 探测。</summary>
     private Task<NetworkProbe?>? _networkTask;
 
@@ -224,6 +230,7 @@ public sealed class TrayApp : IDisposable
         menu.Items.Add(new ToolStripMenuItem(RegionMenuText(), null, (_, _) => PickRegion(showToast: true)));
         menu.Items.Add(new ToolStripMenuItem(Loc.T("术语 / 黑话对照表…", "Glossary / Slang…"), null, (_, _) => OpenGlossary()));
         menu.Items.Add(new ToolStripMenuItem(Loc.T("网络诊断…", "Network diagnostics…"), null, (_, _) => _ = DiagnoseNetworkAsync()));
+        menu.Items.Add(new ToolStripMenuItem(Loc.T("检查更新…", "Check for updates…"), null, (_, _) => CheckUpdatesFromTray()));
         menu.Items.Add(new ToolStripMenuItem(Loc.T("设置…", "Settings…"), null, (_, _) => OpenSettings()));
         menu.Items.Add(new ToolStripSeparator());
 
@@ -394,6 +401,49 @@ public sealed class TrayApp : IDisposable
         else
             System.Windows.MessageBox.Show(text, title, MessageBoxButton.OK,
                 probe.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    /// <summary>
+    /// 检查更新：只在启动页展示结果，不弹窗。自动检查一次后复用缓存；
+    /// 手动点击「检查更新」或托盘菜单时强制重新请求。
+    /// </summary>
+    private Task<UpdateProbe?> CheckUpdatesAsync(bool manual)
+    {
+        if (_updateTask is { IsCompleted: false }) return _updateTask;
+        if (!manual && _updateProbe != null) return Task.FromResult<UpdateProbe?>(_updateProbe);
+
+        _updateTask = CheckUpdatesCoreAsync();
+        return _updateTask;
+    }
+
+    private async Task<UpdateProbe?> CheckUpdatesCoreAsync()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        _startup?.SetUpdateChecking();
+        try
+        {
+            var probe = await UpdateChecker.CheckAsync();
+            _updateProbe = probe;
+            Log.Info($"更新检查完成 {clock.ElapsedMilliseconds} ms：{probe.Status} " +
+                     $"最新={probe.LatestVersion} 来源={probe.Source}");
+            _startup?.SetUpdate(probe);
+            return probe;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("更新检查异常: " + ex.Message);
+            var probe = UpdateProbe.Failed(ex.Message, clock.ElapsedMilliseconds);
+            _updateProbe = probe;
+            _startup?.SetUpdate(probe);
+            return probe;
+        }
+    }
+
+    /// <summary>托盘菜单「检查更新…」：打开启动页并立即重新检查。</summary>
+    private void CheckUpdatesFromTray()
+    {
+        ShowStartup();
+        _ = CheckUpdatesAsync(manual: true);
     }
 
     private bool EnsureApiKey()
@@ -588,10 +638,13 @@ public sealed class TrayApp : IDisposable
             _startup.ShowAgain();
             if (_networkProbe != null) _startup.SetNetwork(_networkProbe);
             _ = RefreshNetworkAsync(notify: false);
+            SyncUpdateToStartup();
             return;
         }
 
         _startup = new StartupWindow(_settings,
+            onSwitchGame: SwitchGame,
+            onCheckUpdates: () => _ = CheckUpdatesAsync(manual: true),
             onPickRegion: () =>
             {
                 if (PickRegion(showToast: true)) _startup?.Refresh(_settings);
@@ -608,6 +661,39 @@ public sealed class TrayApp : IDisposable
         _startup.Activate();
         if (_networkProbe != null) _startup.SetNetwork(_networkProbe);
         _ = RefreshNetworkAsync(notify: false);
+        SyncUpdateToStartup();
+    }
+
+    /// <summary>把缓存的更新结果推给启动页；还没有结果时按设置自动检查一次。</summary>
+    private void SyncUpdateToStartup()
+    {
+        if (_startup == null) return;
+        if (_updateProbe != null)
+        {
+            _startup.SetUpdate(_updateProbe);
+            return;
+        }
+
+        if (_settings.Behavior.CheckUpdates) _ = CheckUpdatesAsync(manual: false);
+    }
+
+    /// <summary>启动页切换目标游戏：立即保存当前选择，并同步设置页草稿与启动页状态。</summary>
+    private void SwitchGame(string name)
+    {
+        if (!_settings.Games.SetCurrent(name))
+        {
+            _startup?.Refresh(_settings);
+            return;
+        }
+
+        SettingsStore.Save(_settings);
+        Log.Info("切换目标游戏: " + _settings.Games.Current +
+                 $"（区域 {_settings.Region.Width}x{_settings.Region.Height}，" +
+                 $"术语 {_settings.Glossary.Count} 项）");
+        _settingsWindow?.SyncGamesFrom(_settings);
+        _startup?.Refresh(_settings);
+        Toast(Loc.F("已切换目标游戏：{0}", "Target game switched to {0}",
+            _settings.Games.CurrentProfile.DisplayName), false);
     }
 
     private void OpenGlossary()
@@ -617,9 +703,9 @@ public sealed class TrayApp : IDisposable
             : _settingsWindow is { IsVisible: true } settings
                 ? settings
                 : null;
-        var edited = GlossaryWindow.Edit(_settings.Prompt.Glossary, owner);
+        var edited = GlossaryWindow.Edit(_settings.Glossary, _settings.Games.CurrentProfile.DisplayName, owner);
         if (edited == null) return;
-        _settings.Prompt.Glossary = edited;
+        _settings.Glossary = edited;
         SettingsStore.Save(_settings);
         _startup?.Refresh(_settings);
         Toast(Loc.F("术语表已保存（{0} 项）", "Glossary saved ({0} entries)", edited.Count), false);
@@ -643,6 +729,18 @@ public sealed class TrayApp : IDisposable
             {
                 RebuildTray();
                 _startup?.Refresh(_settings);
+            }
+
+            // 刚在设置里开启「检查更新」且还没有结果时，补一次检查；
+            // 关闭自动检查时清掉本次运行的缓存结果，启动页改为显示「自动检查已关闭」。
+            if (_settings.Behavior.CheckUpdates)
+            {
+                if (_updateProbe == null) _ = CheckUpdatesAsync(manual: false);
+            }
+            else
+            {
+                _updateProbe = null;
+                _startup?.SetUpdate(new UpdateProbe { Status = UpdateStatus.Unknown });
             }
         }, RestartAsAdmin);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;

@@ -148,11 +148,11 @@ internal static class Theme
         }
     }
 
-    public static CheckBox Chk(string text, bool value, Action<bool> onChange)
+    public static CheckBox Chk(string text, bool value, Action<bool> onChange, bool wrap = false)
     {
         var c = new CheckBox
         {
-            Content = text,
+            Content = wrap ? L(text, 13, Text) : (object)text,
             IsChecked = value,
             FontFamily = Font,
             FontSize = 13,

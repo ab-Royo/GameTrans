@@ -46,6 +46,9 @@ public static class Program
         if (args.Any(a => a.Equals("--demo-glossary", StringComparison.OrdinalIgnoreCase)))
             return DemoWindow(args, "glossary");
 
+        if (args.Any(a => a.Equals("--demo-games", StringComparison.OrdinalIgnoreCase)))
+            return DemoWindow(args, "games");
+
         if (args.Any(a => a.Equals("--demo-input", StringComparison.OrdinalIgnoreCase)))
             return DemoInput(args);
 
@@ -68,7 +71,8 @@ public static class Program
 
         var settings = SettingsStore.Load();
         Loc.SetLanguage(settings.Ui.Language);
-        Log.Info($"启动 v{Core.AppInfo.Version} · 配置目录 {SettingsStore.DataDir} · 区域 {settings.Region.Width}x{settings.Region.Height}");
+        Log.Info($"启动 v{Core.AppInfo.Version} · 配置目录 {SettingsStore.DataDir} · 目标游戏 {settings.Games.Current}" +
+                 $" · 区域 {settings.Region.Width}x{settings.Region.Height}");
 
         var app = new Application
         {
@@ -442,12 +446,15 @@ public static class Program
         app.Startup += (_, _) =>
         {
             var s = LoadDemoSettings();
-            Window w = kind == "startup"
-                ? new UI.StartupWindow(s, () => { }, () => { }, () => { }, _ => { })
-                : new UI.GlossaryWindow(s.Prompt.Glossary);
+            Window w = kind switch
+            {
+                "startup" => new UI.StartupWindow(s, _ => { }, () => { }, () => { }, () => { }, () => { }, _ => { }),
+                "glossary" => new UI.GlossaryWindow(s.Glossary, s.Games.CurrentProfile.DisplayName),
+                _ => new UI.GameListWindow(s.Games.List, s.Games.Current),
+            };
             w.Show();
 
-            // 截图里把「网络」状态也带上：真实应用会在启动后自动探测，这里同样跑一次。
+            // 截图里把「网络」与「更新」状态也带上：真实应用会在启动后自动探测。
             if (kind == "startup" && w is UI.StartupWindow startupWindow)
             {
                 _ = Task.Run(async () =>
@@ -462,11 +469,26 @@ public static class Program
                         Core.Log.Warn("demo startup 网络探测失败: " + ex.Message);
                     }
                 });
+                if (s.Behavior.CheckUpdates)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            var probe = await Core.UpdateChecker.CheckAsync();
+                            _ = w.Dispatcher.BeginInvoke(new Action(() => startupWindow.SetUpdate(probe)));
+                        }
+                        catch (Exception ex)
+                        {
+                            Core.Log.Warn("demo startup 更新检查失败: " + ex.Message);
+                        }
+                    });
+                }
             }
 
             var timer = new System.Windows.Threading.DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(kind == "startup" ? 1600 : 900),
+                Interval = TimeSpan.FromMilliseconds(kind == "startup" ? 2400 : 900),
             };
             timer.Tick += (_, _) =>
             {
@@ -479,7 +501,30 @@ public static class Program
                     int ch = (int)Math.Ceiling(root.ActualHeight);
                     var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(Math.Max(1, cw),
                         Math.Max(1, ch), 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-                    rtb.Render(root);
+                    if (kind == "games")
+                    {
+                        // 游戏编辑器根元素自带 16 DIP 外边距：直接 Render 会把内容整体偏移并裁掉右下角，
+                        // 这里像 DemoSettings 一样补一圈留白，便于文档配图。
+                        int pad = 16;
+                        rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(cw + pad * 2, ch + pad * 2,
+                            96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                        var dv = new System.Windows.Media.DrawingVisual();
+                        using (var dc = dv.RenderOpen())
+                        {
+                            dc.DrawRectangle(new System.Windows.Media.SolidColorBrush(
+                                    System.Windows.Media.Color.FromRgb(0x15, 0x16, 0x1A)), null,
+                                new Rect(0, 0, cw + pad * 2, ch + pad * 2));
+                            dc.DrawRectangle(new System.Windows.Media.VisualBrush(root), null,
+                                new Rect(pad, pad, cw, ch));
+                        }
+
+                        rtb.Render(dv);
+                    }
+                    else
+                    {
+                        rtb.Render(root);
+                    }
+
                     var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
                     enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
                     using (var fs = System.IO.File.Create(outPath)) enc.Save(fs);

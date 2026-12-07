@@ -25,12 +25,8 @@ public static class SettingsStore
             if (File.Exists(SettingsPath))
             {
                 var json = File.ReadAllText(SettingsPath, Encoding.UTF8);
-                var s = JsonSerializer.Deserialize<AppSettings>(json, AppSettings.JsonOpts);
-                if (s != null)
-                {
-                    s.Normalize();
-                    return s;
-                }
+                var s = Deserialize(json);
+                if (s != null) return s;
             }
         }
         catch (Exception ex)
@@ -41,6 +37,59 @@ public static class SettingsStore
         var def = new AppSettings();
         def.Normalize();
         return def;
+    }
+
+    /// <summary>
+    /// 反序列化配置并完成旧格式迁移（1.7.x 的单目标游戏 → 游戏列表）。
+    /// 迁移只依据原始 JSON 里是否存在 <c>games</c> 字段判断，迁移后保存即写入新格式。
+    /// </summary>
+    internal static AppSettings? Deserialize(string json)
+    {
+        var s = JsonSerializer.Deserialize<AppSettings>(json, AppSettings.JsonOpts);
+        if (s == null) return null;
+
+        var legacy = ReadLegacy(json);
+        if (legacy != null)
+        {
+            s.Games = GamesOptions.FromLegacy(legacy.GameName, legacy.Region, legacy.Glossary);
+            Log.Info("已迁移旧配置：目标游戏 → " + s.Games.Current);
+        }
+
+        s.Normalize();
+        return s;
+    }
+
+    /// <summary>1.7.x 及更早版本的单一目标游戏字段（只读，用于迁移）。</summary>
+    private sealed class LegacyConfig
+    {
+        public string? GameName { get; set; }
+        public RegionOptions? Region { get; set; }
+        public List<GlossaryEntry>? Glossary { get; set; }
+    }
+
+    private static LegacyConfig? ReadLegacy(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) return null;
+
+        // 新格式已含 games：不再读取旧字段，避免重复迁移覆盖用户改动
+        if (root.TryGetProperty("games", out _)) return null;
+
+        var legacy = new LegacyConfig();
+        if (root.TryGetProperty("region", out var region) && region.ValueKind == JsonValueKind.Object)
+            legacy.Region = JsonSerializer.Deserialize<RegionOptions>(region.GetRawText(), AppSettings.JsonOpts);
+
+        if (root.TryGetProperty("prompt", out var prompt) && prompt.ValueKind == JsonValueKind.Object)
+        {
+            if (prompt.TryGetProperty("gameName", out var gameName) && gameName.ValueKind == JsonValueKind.String)
+                legacy.GameName = gameName.GetString();
+            if (prompt.TryGetProperty("glossary", out var glossary) && glossary.ValueKind == JsonValueKind.Array)
+                legacy.Glossary = JsonSerializer.Deserialize<List<GlossaryEntry>>(glossary.GetRawText(),
+                    AppSettings.JsonOpts);
+        }
+
+        return legacy;
     }
 
     public static void Save(AppSettings s)

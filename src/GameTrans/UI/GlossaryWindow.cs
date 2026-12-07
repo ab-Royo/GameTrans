@@ -24,10 +24,12 @@ public sealed class GlossaryWindow : Window
 
     public List<GlossaryEntry>? Result { get; private set; }
 
-    public GlossaryWindow(List<GlossaryEntry>? current)
+    public GlossaryWindow(List<GlossaryEntry>? current, string? gameName = null)
     {
         WindowStyle = WindowStyle.SingleBorderWindow;
-        Title = Loc.T("GameTrans 术语 / 黑话对照表", "GameTrans Glossary");
+        Title = string.IsNullOrWhiteSpace(gameName)
+            ? Loc.T("GameTrans 术语 / 黑话对照表", "GameTrans Glossary")
+            : Loc.F("GameTrans 术语表 - {0}", "GameTrans Glossary - {0}", gameName);
         Width = 760;
         Height = 620;
         MinWidth = 620;
@@ -43,6 +45,15 @@ public sealed class GlossaryWindow : Window
 
         var head = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 0, 0, 10) };
         head.Children.Add(Theme.L(Loc.T("术语 / 黑话对照表", "Glossary / Slang"), 16, Theme.Text, true));
+        if (!string.IsNullOrWhiteSpace(gameName))
+        {
+            head.Children.Add(new Border { Height = 4 });
+            head.Children.Add(Theme.L(
+                Loc.F("当前目标游戏：{0} · 本表仅对该游戏生效", "Target game: {0} · this glossary applies to that game only",
+                    gameName),
+                12, Theme.Accent));
+        }
+
         head.Children.Add(new Border { Height = 8 });
         head.Children.Add(Theme.L(
             Loc.T(
@@ -162,6 +173,7 @@ public sealed class GlossaryWindow : Window
         {
             if (e.Key == Key.Escape) Close();
         };
+        Loaded += (_, _) => WindowPlacement.FitToCursorMonitor(this);
     }
 
     private void AddRow() => AddRow("", "");
@@ -263,9 +275,10 @@ public sealed class GlossaryWindow : Window
     }
 
     /// <summary>打开编辑器，返回新列表（取消返回 null）。</summary>
-    public static List<GlossaryEntry>? Edit(List<GlossaryEntry>? current, Window? owner = null)
+    public static List<GlossaryEntry>? Edit(List<GlossaryEntry>? current, string? gameName = null,
+        Window? owner = null)
     {
-        var w = new GlossaryWindow(current);
+        var w = new GlossaryWindow(current, gameName);
         if (owner != null) w.Owner = owner;
         w.ShowDialog();
         return w.Result;

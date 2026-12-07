@@ -6,12 +6,14 @@ using GameTrans.Core;
 
 namespace GameTrans.UI;
 
-/// <summary>启动页：告诉用户当前状态（API/选区/热键/黑话表），并给出下一步入口。</summary>
+/// <summary>启动页：告诉用户当前状态（游戏/API/选区/热键/黑话表），并给出下一步入口。</summary>
 public sealed class StartupWindow : Window
 {
     private readonly Action _onPickRegion;
     private readonly Action _onOpenGlossary;
     private readonly Action _onOpenSettings;
+    private readonly Action<string> _onSwitchGame;
+    private readonly Action _onCheckUpdates;
     private readonly Action<bool> _onShowOnStartupChanged;
 
     private readonly TextBlock _apiValue;
@@ -21,14 +23,25 @@ public sealed class StartupWindow : Window
     private readonly TextBlock _regionValue;
     private readonly TextBlock _hotkeyValue;
     private readonly TextBlock _glossaryValue;
+    private readonly TextBlock _gameHint;
+    private readonly TextBlock _updateValue;
+    private readonly TextBlock _updateHint;
+    private readonly TextBlock _updateCheckLink;
+    private readonly StackPanel _updateLinks;
+    private readonly DropDown _gameDrop;
     private readonly CheckBox _showOnStartup;
     private readonly Border _adminWarning;
     private NetworkProbe? _network;
+    private AppSettings _s;
+    private string[] _gameLabels = Array.Empty<string>();
 
-    public StartupWindow(AppSettings s,
+    public StartupWindow(AppSettings s, Action<string> onSwitchGame, Action onCheckUpdates,
         Action onPickRegion, Action onOpenGlossary, Action onOpenSettings,
         Action<bool> onShowOnStartupChanged)
     {
+        _s = s;
+        _onSwitchGame = onSwitchGame;
+        _onCheckUpdates = onCheckUpdates;
         _onPickRegion = onPickRegion;
         _onOpenGlossary = onOpenGlossary;
         _onOpenSettings = onOpenSettings;
@@ -45,6 +58,29 @@ public sealed class StartupWindow : Window
         Title = "GameTrans";
         FontFamily = Theme.Font;
         Foreground = Theme.Text;
+
+        _gameLabels = s.Games.List.Select(g => g.DisplayName).ToArray();
+        _gameDrop = new DropDown(_gameLabels, s.Games.CurrentProfile.DisplayName, v =>
+        {
+            int index = Array.IndexOf(_gameLabels, v);
+            if (index < 0 || index >= _s.Games.List.Count) return;
+            _onSwitchGame(_s.Games.List[index].Name);
+        }, 220);
+        _gameHint = Theme.L(Loc.T("识别区域与术语表随游戏切换", "Capture region and glossary follow the game"), 12, Theme.Sub);
+        _gameHint.Margin = new Thickness(0, 2, 0, 0);
+
+        _updateValue = Theme.L("", 13, Theme.Text, true);
+        _updateHint = Theme.L("", 12, Theme.Sub);
+        _updateHint.Margin = new Thickness(0, 2, 0, 0);
+        _updateHint.Visibility = Visibility.Collapsed;
+        _updateCheckLink = Theme.LinkAction(Loc.T("检查更新", "Check"), _onCheckUpdates);
+        _updateLinks = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 3, 0, 0),
+            Visibility = Visibility.Collapsed,
+        };
+        SetUpdate(new UpdateProbe { Status = UpdateStatus.Unknown });
 
         _apiValue = Theme.L("", 13, Theme.Text, true);
         _apiHint = Theme.L("", 12, Theme.Sub);
@@ -74,7 +110,7 @@ public sealed class StartupWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var titleStack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(22, 16, 0, 0) };
-        titleStack.Children.Add(Theme.L($"GameTrans {AppInfo.Version}", 22, Theme.Text, true));
+        titleStack.Children.Add(Theme.L($"GameTrans 游译 v{AppInfo.Version}", 22, Theme.Text, true));
         titleStack.Children.Add(Theme.L(AppInfo.Tagline, 12, Theme.Sub));
         Grid.SetColumn(titleStack, 0);
         header.Children.Add(titleStack);
@@ -100,6 +136,9 @@ public sealed class StartupWindow : Window
         };
 
         var statusCard = Theme.Card(Loc.T("运行状态", "Status"),
+            StatusRow(Loc.T("目标游戏", "Target game"), _gameDrop),
+            _gameHint,
+            new Border { Height = 8 },
             StatusRow(Loc.T("模型接口", "Model API"), _apiValue),
             _apiHint,
             new Border { Height = 8 },
@@ -110,7 +149,11 @@ public sealed class StartupWindow : Window
             new Border { Height = 8 },
             StatusRow(Loc.T("快捷键", "Hotkeys"), _hotkeyValue),
             new Border { Height = 8 },
-            StatusRow(Loc.T("术语表", "Glossary"), _glossaryValue));
+            StatusRow(Loc.T("术语表", "Glossary"), _glossaryValue),
+            new Border { Height = 8 },
+            StatusRow(Loc.T("更新", "Updates"), Theme.Row(12, _updateValue, _updateCheckLink)),
+            _updateHint,
+            _updateLinks);
 
         var steps = Theme.Card(Loc.T("开始使用", "Getting started"),
             Theme.L(Loc.T("1. 在设置中配置 DeepSeek API Key（仅需一次）",
@@ -222,7 +265,7 @@ public sealed class StartupWindow : Window
             !ok);
     }
 
-    private static StackPanel StatusRow(string label, TextBlock value)
+    private static StackPanel StatusRow(string label, FrameworkElement value)
     {
         var sp = new StackPanel { Orientation = Orientation.Horizontal };
         var lb = Theme.L(label, 12, Theme.Sub);
@@ -235,6 +278,11 @@ public sealed class StartupWindow : Window
 
     public void Refresh(AppSettings s)
     {
+        _s = s;
+
+        _gameLabels = s.Games.List.Select(g => g.DisplayName).ToArray();
+        _gameDrop.SetItems(_gameLabels, s.Games.CurrentProfile.DisplayName);
+
         bool hasKey = !string.IsNullOrEmpty(s.Api.ApiKeyProtected);
         var site = ApiSites.Resolve(s.Api.Site);
         _apiValue.Text = hasKey
@@ -266,7 +314,7 @@ public sealed class StartupWindow : Window
                 ? Loc.F(" / {0} 重新选区", " / {0} select region", s.Hotkeys.RegionText)
                 : "");
 
-        int n = s.Prompt.Glossary?.Count(g => !string.IsNullOrWhiteSpace(g.Term)) ?? 0;
+        int n = s.Glossary?.Count(g => !string.IsNullOrWhiteSpace(g.Term)) ?? 0;
         _glossaryValue.Text = n == 0
             ? Loc.T("未配置（可在「术语表」中添加）", "Not configured (add entries in Glossary)")
             : Loc.F("{0} 条", "{0} entries", n);
@@ -327,6 +375,87 @@ public sealed class StartupWindow : Window
         _networkHint.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xC1, 0x66));
         _networkHint.Visibility = Visibility.Visible;
     }
+
+    /// <summary>更新检查开始：只在启动页显示状态，不弹窗。</summary>
+    public void SetUpdateChecking()
+    {
+        _updateValue.Text = Loc.T("检查中…", "Checking…");
+        _updateValue.Foreground = Theme.Sub;
+        _updateHint.Visibility = Visibility.Collapsed;
+        _updateLinks.Children.Clear();
+        _updateLinks.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>更新检查完成：发现新版本时在启动页给出 GitHub 与 QQ 群两个更新入口。</summary>
+    public void SetUpdate(UpdateProbe probe)
+    {
+        _updateLinks.Children.Clear();
+        _updateHint.Visibility = Visibility.Collapsed;
+        _updateLinks.Visibility = Visibility.Collapsed;
+
+        switch (probe.Status)
+        {
+            case UpdateStatus.NewVersion:
+                _updateValue.Text = Loc.F("发现新版本 {0}（当前 {1}）",
+                    "Update available: {0} (current {1})", probe.LatestVersion, AppInfo.Version);
+                _updateValue.Foreground = Theme.Accent;
+                _updateHint.Text = string.IsNullOrWhiteSpace(probe.ReleaseTitle)
+                    ? Loc.T("可前往 GitHub 查看更新说明，或加入 QQ 群获取",
+                        "Open GitHub for release notes, or join the QQ group")
+                    : probe.ReleaseTitle;
+                _updateHint.Visibility = Visibility.Visible;
+                _updateLinks.Children.Add(Theme.Link(Loc.T("GitHub 下载 ↗", "GitHub release ↗"),
+                    string.IsNullOrWhiteSpace(probe.ReleaseUrl) ? AppLinks.Releases : probe.ReleaseUrl));
+                _updateLinks.Children.Add(new Border { Width = 14 });
+                _updateLinks.Children.Add(Theme.LinkAction(
+                    Loc.T("QQ 群 " + AppLinks.QQGroup + "（点击复制群号）",
+                        "QQ group " + AppLinks.QQGroup + " (click to copy)"),
+                    CopyQQGroup, tooltip: AppLinks.QQGroup));
+                _updateLinks.Visibility = Visibility.Visible;
+                break;
+
+            case UpdateStatus.UpToDate:
+                _updateValue.Text = Loc.F("已是最新（{0}）", "Up to date ({0})", AppInfo.Version);
+                _updateValue.Foreground = new SolidColorBrush(Color.FromRgb(0x8B, 0xE0, 0x9E));
+                break;
+
+            case UpdateStatus.Failed:
+                _updateValue.Text = Loc.T("检查失败（可稍后重试）", "Check failed (try again later)");
+                _updateValue.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xC1, 0x66));
+                _updateHint.Text = Loc.T("网络受限时不影响翻译；可前往 GitHub 或 QQ 群确认最新版本",
+                    "Network restrictions do not affect translation; open GitHub or the QQ group to check the latest version");
+                _updateHint.Visibility = Visibility.Visible;
+                _updateLinks.Children.Add(Theme.Link(Loc.T("GitHub Releases ↗", "GitHub Releases ↗"),
+                    AppLinks.Releases));
+                _updateLinks.Children.Add(new Border { Width = 14 });
+                _updateLinks.Children.Add(Theme.LinkAction(
+                    Loc.T("QQ 群 " + AppLinks.QQGroup + "（点击复制群号）",
+                        "QQ group " + AppLinks.QQGroup + " (click to copy)"),
+                    CopyQQGroup, tooltip: AppLinks.QQGroup));
+                _updateLinks.Visibility = Visibility.Visible;
+                break;
+
+            case UpdateStatus.Checking:
+                SetUpdateChecking();
+                break;
+
+            default:
+                _updateValue.Text = _s.Behavior.CheckUpdates
+                    ? Loc.T("尚未检查", "Not checked")
+                    : Loc.T("自动检查已关闭", "Automatic check off");
+                _updateValue.Foreground = Theme.Sub;
+                break;
+        }
+    }
+
+    /// <summary>自检用：当前更新状态文本。</summary>
+    internal string UpdateTextForTest => _updateValue.Text;
+
+    /// <summary>自检用：更新入口链接数量（GitHub + QQ 群）。</summary>
+    internal int UpdateLinkCountForTest => _updateLinks.Children.Count;
+
+    /// <summary>自检用：更新入口链接是否可见。</summary>
+    internal Visibility UpdateLinksVisibilityForTest => _updateLinks.Visibility;
 
     public void ShowAgain()
     {

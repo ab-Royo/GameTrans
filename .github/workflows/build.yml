@@ -23,12 +23,22 @@ jobs:
         run: dotnet build src/GameTrans/GameTrans.csproj -c Release --no-restore
 
       - name: Publish
-        run: dotnet publish src/GameTrans/GameTrans.csproj -c Release -r win-x64 --self-contained true -o dist
+        shell: pwsh
+        run: |
+          $version = (dotnet msbuild src/GameTrans/GameTrans.csproj -getProperty:Version).Trim()
+          dotnet publish src/GameTrans/GameTrans.csproj -c Release -r win-x64 --self-contained true -o dist
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # 发布包名带版本号（GameTrans_v1.8.0.exe），GitHub Release 上传时也使用该文件名
+          Move-Item dist/GameTrans.exe "dist/GameTrans_v$version.exe"
+          "GAMETRANS_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Self-test
-        run: dist/GameTrans.exe --selftest out --headless
+        shell: pwsh
+        run: |
+          dist/GameTrans_v${{ env.GAMETRANS_VERSION }}.exe --selftest out --headless
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GameTrans-win-x64
-          path: dist/GameTrans.exe
+          name: GameTrans_v${{ env.GAMETRANS_VERSION }}-win-x64
+          path: dist/GameTrans_v${{ env.GAMETRANS_VERSION }}.exe
