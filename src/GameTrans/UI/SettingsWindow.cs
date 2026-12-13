@@ -638,6 +638,26 @@ public sealed class SettingsWindow : Window
             _s.Overlay.OverflowMode = v;
         }, 290);
 
+        var placementValues = new[] { "overlay", "below", "above", "left", "right" };
+        var placementLabels = new[]
+        {
+            Loc.T("覆盖选区（默认）", "Overlay the region (default)"),
+            Loc.T("选区下方", "Below the region"),
+            Loc.T("选区上方", "Above the region"),
+            Loc.T("选区左侧", "Left of the region"),
+            Loc.T("选区右侧", "Right of the region"),
+        };
+        var placement = MappedDrop(placementValues, placementLabels, _s.Overlay.Placement, v =>
+        {
+            _s.Overlay.Placement = v;
+        }, 290);
+        var placementHint = Theme.L(Loc.T(
+            "覆盖：译文直接盖在识别区域上，译文变长时向下扩展（默认）。\n" +
+            "上方 / 下方 / 左 / 右：贴在选区外侧显示，不遮挡原文；指定一侧放不下时自动翻到另一侧，两侧都放不下则回退为覆盖。",
+            "Overlay: the translation covers the capture region and extends downward when longer (default).\n" +
+            "Above / below / left / right: shown flush against that side so the captured text stays visible; if that side has no room the box flips to the opposite side, and falls back to overlay when neither fits."),
+            12, Theme.Sub);
+
         var minFont = new DropDown(new[] { "10", "12", "13", "14", "16", "18" },
             ((int)_s.Overlay.MinFontSize).ToString(),
             v =>
@@ -661,6 +681,8 @@ public sealed class SettingsWindow : Window
         return Theme.Card(Loc.T("文本叠加层", "Text overlay"),
             previewHost,
             new Border { Height = 10 },
+            Theme.Field(Loc.T("显示位置", "Position"), placement, LabelW),
+            placementHint,
             Theme.Field(Loc.T("背景色", "Background"), Theme.Row(10, bg,
                 Theme.L(Loc.T("不透明度", "Opacity"), 12, Theme.Sub), bgOpacity), LabelW),
             Theme.Field(Loc.T("文字色", "Text color"), Theme.Row(10, textColor,

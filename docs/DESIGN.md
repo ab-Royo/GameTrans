@@ -29,6 +29,7 @@ src/GameTrans
    ├─ DropDown.cs        下拉控件（规避 ComboBox 主题问题）
    ├─ OverlayContent.cs  叠加层内容与样式
    ├─ OverlayWindow.cs   叠加层窗口与尺寸求解
+   ├─ OverlayLayout.cs   叠加层位置与尺寸求解（覆盖 / 上 / 下 / 左 / 右）
    ├─ RegionSelectorWindow.cs  全屏冻结截图选区
    ├─ InputWindow.cs     F9 输入翻译
    ├─ SettingsWindow.cs  设置页
@@ -72,7 +73,9 @@ src/GameTrans
 
 > **NVIDIA 即时重放兼容（1.6.0 起）**：`WDA_EXCLUDEFROMCAPTURE` 是驱动级「防录制」标记。NVIDIA App / GeForce Experience 的即时重放（桌面捕获）走 NvFBC，会把带该标记的窗口判定为受保护内容并强制停录（提示「GameTrans 正在阻止桌面录制」），即使窗口已隐藏也可能无法重开录制。因此该标记改为配置项 `overlay.excludeFromCapture`（默认 `true`，保持原有行为）：关闭时不设置标记，改由「截图前 `Dismiss()` → `DwmFlush()` 等一帧 → 截图」保证不把自己截进去；窗口隐藏时主动恢复 `WDA_NONE`，不再阻塞录制。
 
-尺寸求解（`OverlayWindow.Relayout`）：
+尺寸求解（`OverlayWindow.Relayout`，位置与矩形由 `OverlayLayout` 纯几何求解）：
+
+覆盖模式（`overlay.placement = overlay`，默认；规则自 1.1 起未变）：
 
 1. 宽度 = 识别区域宽度（DIP）。
 2. 按当前字号使用 `FormattedText` 实测文本高度（含换行）。
@@ -81,6 +84,14 @@ src/GameTrans
    - `expand`：允许向下扩展，最多到显示器工作区底部；必要时向上借用空间。
    - `shrink`：固定为区域高度，逐像素下调字号直至 `minFontSize`。
 5. 结果钳制在显示器工作区内。
+
+贴边模式（1.9.0 起，`overlay.placement = above / below / left / right`）：
+
+- 宽度 = 识别区域宽度；高度 = 文本实测高度（含内边距、边框与状态行），并夹在显示器工作区内。
+- 上 / 下：窗口贴住选区的上边或下边，水平方向与选区左边缘对齐；左 / 右：窗口贴住选区的左边缘或右边缘，竖直方向与选区顶部对齐。
+- 请求一侧空间不足时翻到另一侧；两侧都放不下则回退为覆盖。
+- 溢出策略：`expand` 直接翻侧或回退为覆盖；`shrink` 仅在上 / 下时先把字号压到 `minFontSize`，尽量保留「不遮挡选区」的位置，仍放不下才回退。
+- 左 / 右不受字号影响：宽度固定为选区宽度，竖直方向只受工作区高度限制。
 
 字号自适应：`clamp(min(区域宽/420, 区域高/260), 0.75, 2.5) × 基准字号`，兼顾小区域与大区域。
 

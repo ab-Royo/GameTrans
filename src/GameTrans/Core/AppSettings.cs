@@ -74,6 +74,8 @@ public sealed class AppSettings
         if (string.IsNullOrWhiteSpace(Overlay.FontFamily)) Overlay.FontFamily = "Microsoft YaHei UI";
         if (Overlay.TextAlign is not ("left" or "center" or "right")) Overlay.TextAlign = "left";
         if (Overlay.OverflowMode is not ("expand" or "shrink")) Overlay.OverflowMode = "expand";
+        if (Overlay.Placement is not ("overlay" or "above" or "below" or "left" or "right"))
+            Overlay.Placement = "overlay";
         Overlay.MinFontSize = Math.Clamp(Overlay.MinFontSize, 6.0, 48.0);
         Behavior.InputOpacity = Math.Clamp(Behavior.InputOpacity, 0.3, 1.0);
 
@@ -159,6 +161,12 @@ public sealed class OverlayOptions
 
     /// <summary>译文超出选区时：expand=向下扩展叠加层（推荐，字不变小）；shrink=缩字塞进选区。</summary>
     public string OverflowMode { get; set; } = "expand";
+
+    /// <summary>
+    /// 叠加层相对识别区域的位置：overlay=覆盖选区（默认，沿用旧版行为）；
+    /// above / below / left / right=贴在选区外侧，不遮挡原文。
+    /// </summary>
+    public string Placement { get; set; } = "overlay";
 
     /// <summary>缩放模式下的最小字号，低于它宁可裁剪也不继续缩。</summary>
     public double MinFontSize { get; set; } = 13;

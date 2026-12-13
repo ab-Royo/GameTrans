@@ -87,6 +87,93 @@ internal static class SelfTest
             File.WriteAllText(Path.Combine(outDir, "settings.sample.json"), json);
         });
 
+        Step("叠加层位置求解（覆盖 / 上 / 下 / 左 / 右）", () =>
+        {
+            // 默认覆盖，未知值归一化为覆盖
+            var s = new AppSettings();
+            s.Normalize();
+            if (s.Overlay.Placement != "overlay")
+                throw new Exception("叠加层默认位置应为覆盖: " + s.Overlay.Placement);
+            if (OverlayLayout.Parse(null) != OverlayPlacement.Overlay)
+                throw new Exception("空位置应解析为覆盖");
+
+            foreach (var code in new[] { "above", "below", "left", "right" })
+            {
+                var t = new AppSettings();
+                t.Overlay.Placement = code;
+                t.Normalize();
+                if (t.Overlay.Placement != code)
+                    throw new Exception($"合法位置被改写: {code} -> {t.Overlay.Placement}");
+                if (OverlayLayout.Parse(code) == OverlayPlacement.Overlay)
+                    throw new Exception("位置解析失败: " + code);
+            }
+
+            s.Overlay.Placement = "diagonal";
+            s.Normalize();
+            if (s.Overlay.Placement != "overlay")
+                throw new Exception("非法位置应回退为覆盖: " + s.Overlay.Placement);
+
+            var right = new AppSettings();
+            right.Overlay.Placement = "right";
+            var json = JsonSerializer.Serialize(right, AppSettings.JsonOpts);
+            var back = JsonSerializer.Deserialize<AppSettings>(json, AppSettings.JsonOpts)
+                       ?? throw new Exception("叠加层位置反序列化失败");
+            if (back.Overlay.Placement != "right")
+                throw new Exception("叠加层位置未往返: " + back.Overlay.Placement);
+
+            var region = new Rect(600, 100, 400, 120);
+            var work = new Rect(0, 0, 1920, 1080);
+
+            // 覆盖：与选区左上对齐、同宽；译文更高时向下扩展，字号不变
+            var cover = OverlayLayout.Cover(region, work, 80);
+            if (cover.Bounds != new Rect(600, 100, 400, 120) || cover.Used != OverlayPlacement.Overlay)
+                throw new Exception("覆盖位置异常: " + cover.Bounds);
+            var coverTall = OverlayLayout.Cover(region, work, 320);
+            if (coverTall.Bounds != new Rect(600, 100, 400, 320))
+                throw new Exception("覆盖模式未按文本向下扩展: " + coverTall.Bounds);
+
+            // 下方 / 上方：贴边、同宽
+            var below = OverlayLayout.Beside(OverlayPlacement.Below, region, work, 80);
+            if (below.Bounds != new Rect(600, 220, 400, 80) || below.Flipped || below.FellBack)
+                throw new Exception("下方位置异常: " + below.Bounds);
+            var above = OverlayLayout.Beside(OverlayPlacement.Above, region, work, 80);
+            if (above.Bounds != new Rect(600, 20, 400, 80))
+                throw new Exception("上方位置异常: " + above.Bounds);
+
+            // 底部选区：下方放不下 → 翻到上方
+            var flip = OverlayLayout.Beside(OverlayPlacement.Below, new Rect(600, 900, 400, 120), work, 80);
+            if (flip.Used != OverlayPlacement.Above || !flip.Flipped || flip.Bounds.Top != 820)
+                throw new Exception("下方空间不足时未翻到上方: " + flip);
+
+            // 上下都放不下 → 回退为覆盖
+            var fallback = OverlayLayout.Beside(OverlayPlacement.Below, new Rect(600, 40, 400, 1000), work, 200);
+            if (!fallback.FellBack || fallback.Used != OverlayPlacement.Overlay)
+                throw new Exception("上下都放不下时应回退为覆盖: " + fallback);
+
+            // 左 / 右：与选区同宽、贴边
+            var rightSide = OverlayLayout.Beside(OverlayPlacement.Right, region, work, 80);
+            if (rightSide.Bounds != new Rect(1000, 100, 400, 80))
+                throw new Exception("右侧位置异常: " + rightSide.Bounds);
+            var leftSide = OverlayLayout.Beside(OverlayPlacement.Left, region, work, 80);
+            if (leftSide.Bounds != new Rect(200, 100, 400, 80))
+                throw new Exception("左侧位置异常: " + leftSide.Bounds);
+
+            // 右侧放不下 → 翻到左侧
+            var flipLeft = OverlayLayout.Beside(OverlayPlacement.Right, new Rect(1400, 100, 400, 120), work, 80);
+            if (flipLeft.Used != OverlayPlacement.Left || !flipLeft.Flipped || flipLeft.Bounds.Left != 1000)
+                throw new Exception("右侧空间不足时未翻到左侧: " + flipLeft);
+
+            // 选区比两侧空间都宽 → 回退为覆盖
+            var wideFallback = OverlayLayout.Beside(OverlayPlacement.Right, new Rect(200, 100, 1600, 120), work, 80);
+            if (!wideFallback.FellBack || wideFallback.Bounds.Width != 1600)
+                throw new Exception("左右都放不下时应回退为覆盖: " + wideFallback);
+
+            // 左 / 右：竖直方向夹在工作区内
+            var lowRight = OverlayLayout.Beside(OverlayPlacement.Right, new Rect(1000, 1000, 400, 60), work, 200);
+            if (lowRight.Bounds.Top != 880)
+                throw new Exception("贴边高度应夹在工作区内: " + lowRight.Bounds);
+        });
+
         Step("目标游戏与每游戏保存的区域 / 术语表", () =>
         {
             var s = new AppSettings();
@@ -690,6 +777,64 @@ internal static class SelfTest
                 throw new Exception($"关闭设置后不应带排除标记，实际 0x{plain:X}");
 
             log.AppendLine($"       shown=0x{shown:X} hidden=0x{hidden:X} off=0x{plain:X}");
+        });
+
+        if (headless)
+        {
+            log.AppendLine("[SKIP] 叠加层贴边定位（headless 模式）");
+        }
+        else
+        Step("叠加层贴边定位（真实窗口）", () =>
+        {
+            var s = new AppSettings();
+            s.Normalize();
+
+            // 选区取「虚拟屏幕中心所在显示器」的工作区中心：四周都留足空间，五种位置都应放得下。
+            var probe = new RegionPx(vs.Left + vs.Width / 2 - 4, vs.Top + vs.Height / 2 - 4,
+                vs.Left + vs.Width / 2, vs.Top + vs.Height / 2);
+            var work = ScreenCapture.WorkAreaForRegion(probe);
+            int cx = work.Left + work.Width / 2;
+            int cy = work.Top + work.Height / 2;
+            var anchor = new RegionPx(cx - 200, cy - 60, cx + 200, cy + 60);
+            double scale = ScreenCapture.ScaleForRegion(anchor);
+            int tol = Math.Max(2, (int)Math.Round(scale * 2));
+
+            (int Left, int Top, int Width, int Height) Measure(string placement)
+            {
+                s.Overlay.Placement = placement;
+                var ov = new OverlayWindow();
+                ov.ShowText(anchor, s, Loc.T("位置测试", "position test"));
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(ov).Handle;
+                Win32.GetWindowRect(hwnd, out var rc);
+                ov.Dismiss();
+                ov.Close();
+                return (rc.Left, rc.Top, rc.Width, rc.Height);
+            }
+
+            // 用物理像素比较：与控制台 DPI 无关，直接验证用户看到的位置关系。
+            var cover = Measure("overlay");
+            if (Math.Abs(cover.Left - anchor.Left) > tol || Math.Abs(cover.Top - anchor.Top) > tol)
+                throw new Exception($"覆盖位置异常: {cover}，选区 {anchor}");
+
+            var below = Measure("below");
+            if (Math.Abs(below.Top - anchor.Bottom) > tol || Math.Abs(below.Left - anchor.Left) > tol)
+                throw new Exception($"下方位置异常: {below}，选区 {anchor}");
+
+            var above = Measure("above");
+            if (Math.Abs(above.Top + above.Height - anchor.Top) > tol || Math.Abs(above.Left - anchor.Left) > tol)
+                throw new Exception($"上方位置异常: {above}，选区 {anchor}");
+
+            var right = Measure("right");
+            if (Math.Abs(right.Left - anchor.Right) > tol || Math.Abs(right.Top - anchor.Top) > tol)
+                throw new Exception($"右侧位置异常: {right}，选区 {anchor}");
+
+            var left = Measure("left");
+            if (Math.Abs(left.Left + left.Width - anchor.Left) > tol || Math.Abs(left.Top - anchor.Top) > tol)
+                throw new Exception($"左侧位置异常: {left}，选区 {anchor}");
+
+            log.AppendLine($"       选区 {anchor.Width}x{anchor.Height} @ ({anchor.Left},{anchor.Top})");
+            log.AppendLine($"       覆盖=({cover.Left},{cover.Top}) 下=({below.Left},{below.Top}) " +
+                           $"上底={above.Top + above.Height} 右={right.Left} 左底={left.Left + left.Width}");
         });
 
         Step("请求体结构（视觉翻译）", () =>

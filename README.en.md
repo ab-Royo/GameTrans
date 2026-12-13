@@ -12,7 +12,7 @@ A real-time chat translator for PC games. It captures a chosen screen region wit
 - UI switchable between **简体中文 / English**; translation direction and target API are dropdowns
 - **Target game is a dropdown** with per-game capture regions and glossaries; switch it from the startup page
 
-Current version: **1.8.0** · Project: [github.com/ab-Royo/GameTrans](https://github.com/ab-Royo/GameTrans) · QQ group: **419733401** · Bilibili: [ab_Roy's channel](https://m.bilibili.com/space/51952428)
+Current version: **1.9.0** · Project: [github.com/ab-Royo/GameTrans](https://github.com/ab-Royo/GameTrans) · QQ group: **419733401** · Bilibili: [ab_Roy's channel](https://m.bilibili.com/space/51952428)
 
 ## Contents
 
@@ -48,7 +48,8 @@ Current version: **1.8.0** · Project: [github.com/ab-Royo/GameTrans](https://gi
 | Target API | DeepSeek China / DeepSeek International, default follows the UI language, with links to the open platform, API docs and website |
 | Hotkey binding | Keyboard keys plus mouse middle button, side button 1 and side button 2, optionally with `Ctrl` / `Alt` / `Shift`; a polling fallback kicks in when registration fails or a game swallows the key |
 | Overlay style | Background color/opacity, text color, font family/size, padding, corner radius, border and alignment are configurable; the overlay can optionally be excluded from capture (needed off for NVIDIA Instant Replay) |
-| Overflow strategy | Extend downward by default (same font size), or shrink to fit the region |
+| Overflow strategy | Extend downward by default (same font size), or shrink to fit the region; when placed beside the region, shrinking keeps the non-covering position if possible |
+| Placement | The overlay can cover the capture region (default) or sit flush against its top / bottom / left / right side; a side without room flips to the opposite one, and it falls back to covering the region when neither side fits |
 | Glossary | Hand-maintained term → meaning table injected into the prompt to constrain game-specific wording; one glossary per target game |
 | Startup page | Summarizes target game, model API, network, capture region, hotkeys, glossary, update status and permission warnings, lets you switch the target game and check for updates, and links to each setting; opens on tray double-click |
 | Headless self-test | `--selftest` verifies config, game profiles and legacy migration, capture, off-screen rendering, request body, prompts, language/site normalization, network error classification, update-source parsing and version comparison, and the region-hotkey default |
@@ -95,7 +96,7 @@ Use **borderless windowed** or windowed mode for the game. Exclusive fullscreen 
 
 ## Quick start
 
-1. Download the latest single-file build from [Releases](https://github.com/ab-Royo/GameTrans/releases); the file name looks like `GameTrans_v1.8.0.exe`.
+1. Download the latest single-file build from [Releases](https://github.com/ab-Royo/GameTrans/releases); the file name looks like `GameTrans_v1.9.0.exe`.
 2. Launch it and click **Settings** on the startup page:
    - pick the UI language (简体中文 / English) in the **Interface** card;
    - check the **Target API** in the **Model API** card (default follows the UI language), paste your DeepSeek API key and click **Test connection**;
@@ -120,7 +121,7 @@ F8 ─┬─ overlay visible ─────────────────
                                           → overlay shows translation and latency
 ```
 
-- The overlay is anchored to the capture region's top-left corner and matches its width; it extends downward when the translation is taller.
+- By default the overlay covers the capture region: it is anchored to the region's top-left corner, matches its width and extends downward when the translation is taller (unchanged from 1.8.0). Under Settings → **Text overlay** → **Position** it can instead sit flush against the top / bottom / left / right side of the region: same width as the region, height taken from the translation so the captured text stays visible; when the requested side lacks room it flips to the opposite one, and it falls back to covering the region when neither side fits.
 - Request failures are shown in the overlay instead of failing silently.
 - The direction comes from **Source language / Target language** in Settings; default `Auto → Chinese`.
 
@@ -186,8 +187,8 @@ With some accelerator modes (for example Thunder's "Mode 2"), VPNs or system pro
 Entry: startup page → **Status** → **Updates** → **Check**, or the tray menu **Check for updates…**. Automatic checking is off by default; enable **Check for updates automatically when the startup page opens** under Settings → **About**.
 
 - A manual check (or an enabled automatic check) queries GitHub Releases in the background — **no UI blocking, no popup**. The result appears in the **Updates** row:
-  - `Up to date (1.8.0)`;
-  - `Update available: v1.9.0 (current 1.8.0)`, with **GitHub release** and **QQ group 419733401 (click to copy)** entries below;
+  - `Up to date (1.9.0)`;
+  - `Update available: v1.10.0 (current 1.9.0)`, with **GitHub release** and **QQ group 419733401 (click to copy)** entries below;
   - `Check failed (try again later)` when the network is restricted, with the same GitHub / QQ group entries and no impact on translation.
 - Direct access to `api.github.com` can be blocked or slow in some networks, so the app tries several update sources in order and stops at the first success:
   1. GitHub API direct;
@@ -266,6 +267,7 @@ Put a `portable.txt` next to the executable, or set the `GAMETRANS_DATA` environ
 | | `showStatus` / `textShadow` | Latency status, text shadow |
 | | `autoScaleFont` / `minFontSize` | Font auto-scaling and its lower bound |
 | | `overflowMode` | `expand` downward / `shrink` to fit |
+| | `placement` | Overlay position: `overlay` cover the region (default) / `above` / `below` / `left` / `right`; flips to the opposite side when the requested one lacks room and falls back to covering the region when neither side fits; empty or invalid means `overlay` |
 | | `clickThrough` | Click-through |
 | | `excludeFromCapture` | Exclude the overlay from capture / recording (`WDA_EXCLUDEFROMCAPTURE`), default `true`; when on, NVIDIA Instant Replay is force-stopped — set to `false` if you record with NVIDIA |
 | `hotkeys` | `translateVk` / `translateMods` | Screen translation hotkey, default `F8` (`0x77`); mouse middle / side1 / side2 are `0x04` / `0x05` / `0x06` |
@@ -308,12 +310,12 @@ dotnet build GameTrans.sln -c Release
 powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 ```
 
-The output lands in `dist/` as `GameTrans_v1.8.0.exe` (version taken from the project file); it is a self-contained single file ready to distribute, and GitHub Release uploads use the same file name.
+The output lands in `dist/` as `GameTrans_v1.9.0.exe` (version taken from the project file); it is a self-contained single file ready to distribute, and GitHub Release uploads use the same file name.
 
 Self-test:
 
 ```powershell
-dist\GameTrans_v1.8.0.exe --selftest .\out
+dist\GameTrans_v1.9.0.exe --selftest .\out
 ```
 
 ## Command-line options
