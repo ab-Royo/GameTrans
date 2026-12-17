@@ -1,318 +1,165 @@
-<img src="docs/images/icon.png" width="72" align="right" />
+<p align="center">
+  <img src="docs/images/hero-en.png" alt="GameTrans — Every line, in your language." width="100%">
+</p>
 
-# GameTrans
+<p align="center">
+  <a href="https://github.com/ab-Royo/GameTrans/releases/latest"><img src="https://img.shields.io/github/release/ab-Royo/GameTrans?style=for-the-badge&color=7C6BFF" alt="Release"></a>
+  <img src="https://img.shields.io/badge/ARCH-x64-38BDF8?style=for-the-badge&logo=compilerexplorer&logoColor=white" alt="Architecture: x64">
+  <img src="https://img.shields.io/badge/PLATFORM-Windows%2010%2B-14B8A6?style=for-the-badge" alt="Platform: Windows 10+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16A34A?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="License: MIT"></a>
+</p>
 
-[简体中文](README.md) | **English**
+<p align="center">
+  <a href="https://linux.do"><img src="https://img.shields.io/badge/Community-LINUX%20DO-F97316?style=for-the-badge&logo=linux&logoColor=white" alt="Community: LINUX DO"></a>
+  <img src="https://img.shields.io/badge/QQ%20GROUP-419733401-0EA5E9?style=for-the-badge&logo=tencentqq&logoColor=white" alt="QQ group: 419733401">
+  <img src="https://img.shields.io/badge/LANGUAGE-Chinese%20%2F%20English-C026AA?style=for-the-badge" alt="Interface languages: Chinese / English">
+</p>
 
-A real-time chat translator for PC games. It captures a chosen screen region with a hotkey and sends it to the DeepSeek vision model for OCR and translation, then draws the result in place as a configurable overlay. A separate input-translation channel translates text you type and copies the result to the clipboard — or, optionally, types it straight into the game.
+<h1 align="center">GameTrans</h1>
 
-- Standalone 64-bit process, single-file self-contained build, **no administrator rights required by default** (simulated input may need an elevated restart when the game / accelerator runs elevated)
-- No dependency on the game client, account system or accelerator software
-- Click-through overlay that never steals focus; it can be excluded from screen capture / recording (turn that off to keep NVIDIA Instant Replay working)
-- UI switchable between **简体中文 / English**; translation direction and target API are dropdowns
-- **Target game is a dropdown** with per-game capture regions and glossaries; switch it from the startup page
+<p align="center">A real-time chat translator for PC games<br><sub><a href="README.md">简体中文</a> · <b>English</b></sub></p>
 
-Current version: **1.9.0** · Project: [github.com/ab-Royo/GameTrans](https://github.com/ab-Royo/GameTrans) · QQ group: **419733401** · Bilibili: [ab_Roy's channel](https://m.bilibili.com/space/51952428)
+Press `F8` to capture a chosen screen region, let DeepSeek's vision model read and translate it, and show the result in place as a configurable overlay. Press `F9` to translate text you type and copy it to the clipboard, or type it straight into the game. GameTrans is a standalone, single-file 64-bit app with no administrator rights required by default, and no dependency on a game client, account system or accelerator software.
 
 ## Contents
 
-- [Features](#features)
-- [Screenshots](#screenshots)
-- [Requirements](#requirements)
-- [Quick start](#quick-start)
-- [Usage](#usage)
-- [Configuration](#configuration)
-- [How it works](#how-it-works)
-- [Build & release](#build--release)
-- [Command-line options](#command-line-options)
-- [FAQ](#faq)
-- [Privacy & security](#privacy--security)
-- [Community](#community)
-- [Disclaimer](#disclaimer)
-- [License](#license)
+1. [Features](#features)
+2. [Quick start](#quick-start)
+3. [Interface overview](#interface-overview)
+4. [Usage](#usage)
+5. [Configuration](#configuration)
+6. [How it works](#how-it-works)
+7. [Build & release](#build--release)
+8. [Command-line options](#command-line-options)
+9. [FAQ](#faq)
+10. [Privacy & security](#privacy--security)
+11. [Community](#community)
+12. [Disclaimer](#disclaimer)
+13. [License](#license)
 
 ## Features
 
-| Capability | Details |
-|---|---|
-| Region capture | Full-screen frozen screenshot with drag selection; multi-monitor and mixed-DPI aware; the capture region is stored per target game |
-| Target game | Dropdown, default **General**; the adjacent **Edit…** button adds / renames / deletes games; the built-in General entry cannot be deleted |
-| Screen translation | Default `F8`: capture → vision model OCR + translation → overlay; press again to hide |
-| Input translation | Default `F9`: input box anchored to the capture region, translated in the configured direction and copied |
-| Simulated input | Optional setting: after the F9 translation, type the result straight into the game without using the clipboard; blocked when the game / accelerator runs elevated, in which case the app offers an elevated restart |
-| Select-region hotkey | Optional global hotkey to re-select the capture region in-game; unbound by default |
-| Network diagnostics | Distinguishes DNS failure, unreachable endpoint, connect timeout and TLS failure, with accelerator / VPN / proxy / DNS suggestions; the startup page shows live network status |
-| Update check | Manual by default; automatic checking can be enabled under Settings → **About** (off by default). It queries GitHub Releases first and falls back to gh-proxy / Jina / jsDelivr; a new version is shown on the startup page only — never a popup — with GitHub release and QQ group entries |
-| UI language | One-click 简体中文 / English switch in Settings; every UI string updates immediately |
-| Translation direction | Source: auto / Chinese / English / Korean / Japanese / Russian; target: Chinese / English / Korean / Japanese / Russian (screen and F9 directions are independent) |
-| Target API | DeepSeek China / DeepSeek International, default follows the UI language, with links to the open platform, API docs and website |
-| Hotkey binding | Keyboard keys plus mouse middle button, side button 1 and side button 2, optionally with `Ctrl` / `Alt` / `Shift`; a polling fallback kicks in when registration fails or a game swallows the key |
-| Overlay style | Background color/opacity, text color, font family/size, padding, corner radius, border and alignment are configurable; the overlay can optionally be excluded from capture (needed off for NVIDIA Instant Replay) |
-| Overflow strategy | Extend downward by default (same font size), or shrink to fit the region; when placed beside the region, shrinking keeps the non-covering position if possible |
-| Placement | The overlay can cover the capture region (default) or sit flush against its top / bottom / left / right side; a side without room flips to the opposite one, and it falls back to covering the region when neither side fits |
-| Glossary | Hand-maintained term → meaning table injected into the prompt to constrain game-specific wording; one glossary per target game |
-| Startup page | Summarizes target game, model API, network, capture region, hotkeys, glossary, update status and permission warnings, lets you switch the target game and check for updates, and links to each setting; opens on tray double-click |
-| Headless self-test | `--selftest` verifies config, game profiles and legacy migration, capture, off-screen rendering, request body, prompts, language/site normalization, network error classification, update-source parsing and version comparison, and the region-hotkey default |
-
-## Screenshots
-
-**Startup page**
-
-<img src="docs/images/en/startup.png" width="620">
-
-**Settings (English)**
-
-<img src="docs/images/en/settings.png" width="520">
-
-**Settings (简体中文)**
-
-<img src="docs/images/settings.png" width="520">
-
-**Text overlay** (formatted for a 370 × 130 capture region)
-
-<img src="docs/images/overlay.png" width="247">
-
-**Input translation (F9)**
-
-<img src="docs/images/en/input.png" width="534">
-
-**Glossary / slang table**
-
-<img src="docs/images/en/glossary.png" width="712">
-
-**Target game management** (each game keeps its own capture region and glossary)
-
-<img src="docs/images/en/games.png" width="520">
-
-## Requirements
-
-- Windows 10 2004 or later (the default **Exclude overlay from capture** option relies on `WDA_EXCLUDEFROMCAPTURE`; turning it off removes that requirement)
-- x64 architecture
-- A valid DeepSeek API key (use a model with image input; `deepseek-flash` by default)
-
-Building requires the [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0); running does not require the runtime (published as a self-contained single file).
-
-Use **borderless windowed** or windowed mode for the game. Exclusive fullscreen usually produces black screenshots and may hide the overlay.
+- **Screen translation `F8`**: drag to select text on a frozen full-screen screenshot, with multi-monitor and mixed-DPI support; each target game keeps its own region. Press again to hide the overlay.
+- **Input translation `F9`**: opens a box anchored to the region's top-left corner, translates in its own direction and copies the result to the clipboard; optionally types it into the game.
+- **Overlay styling**: background, font, colors, border, corner radius and alignment are adjustable; extends downward by default, or sits on any of four sides and flips when space runs out.
+- **Languages & game profiles**: source language can be auto-detected, with Chinese / English / Korean / Japanese / Russian supported; each target game saves its own region and glossary, and switching games switches the whole profile.
+- **Hotkeys**: keyboard keys and mouse middle / side buttons, with modifiers and an optional select-region hotkey; a polling fallback kicks in when registration fails or a game swallows keys.
+- **Network & updates**: live network status and on-demand diagnostics on the startup page; optional automatic update checks try multiple fallback mirrors.
+- **UI & API**: interface in Simplified Chinese / English; choose DeepSeek China / International as the target API, defaulting to the UI language.
+- **Native experience**: click-through overlay that never steals focus and can be excluded from capture / recording; a portable single file that runs unelevated by default.
 
 ## Quick start
 
-1. Download the latest single-file build from [Releases](https://github.com/ab-Royo/GameTrans/releases); the file name looks like `GameTrans_v1.9.0.exe`.
-2. Launch it and click **Settings** on the startup page:
-   - pick the UI language (简体中文 / English) in the **Interface** card;
-   - check the **Target API** in the **Model API** card (default follows the UI language), paste your DeepSeek API key and click **Test connection**;
-   - adjust the source / target languages as needed (dropdowns; the source language can be **Auto**);
-   - pick the **Target game** in the **Translation** card (default **General**). To keep a separate capture region and glossary for a game, click **Edit…** next to the dropdown, add the game, return to Settings and click **Save**.
-3. Click **Select region** on the startup page, drag over the in-game chat or subtitle area and press Enter. The capture region belongs to the **current target game**; switch games and select one per game. To re-select in-game later, bind the optional **Select-region hotkey** in Settings → **Hotkeys & capture region** (unbound by default).
-4. Back in game:
-   - press `F8` to translate the current screen, press again to hide;
-   - press `F9`, type your text and press Enter — the translation is copied to the clipboard for pasting; with **Simulated input** enabled in Settings it is typed straight into the in-game chat box instead (restart GameTrans as administrator when the game itself runs elevated).
+**Requirements**: Windows 10 2004 or later (x64) and a valid DeepSeek API key. The release is a self-contained single file, so no .NET runtime installation is needed and administrator rights are not required by default. Use **borderless windowed** or windowed mode for games; exclusive fullscreen may produce black screenshots or hide the overlay.
 
-After the first setup the app stays in the system tray. **Double-click the tray icon to open the startup page**; the target game can be switched right there (the capture region and glossary switch with it). The tray menu can translate, re-select the capture region, open the glossary, run network diagnostics, open Settings or exit.
+1. Download the latest single-file build from [Releases](https://github.com/ab-Royo/GameTrans/releases), for example `GameTrans_v1.9.0.exe`, and launch it.
+2. On the startup page, click **Settings** to configure the app: under **Interface**, pick the language; under **Model API**, confirm the target API (it follows the UI language by default), enter your DeepSeek API key, click **Test connection**, then save; under **Translation**, choose the source and target languages and the target game (default **General**). To keep a separate capture region and glossary for a particular game, click **Edit…** next to Target game, add the game, then click **Save** in Settings.
+3. Click **Select region** on the startup page, drag over the in-game chat or subtitle area, and press `Enter` to confirm. The capture region belongs to the **current target game**; after switching games, select a region once for each game. You can also bind the optional **Select-region hotkey** under Settings → **Hotkeys & capture region** (unbound by default).
+4. Back in the game: press `F8` to translate the current screen and press it again to hide; press `F9`, type your text, and press `Enter` to copy the translation to the clipboard, then paste it into the game. If **Simulated input** is enabled in Settings, the translation is typed straight into the in-game chat box instead (open the chat input first; if the game runs elevated, restart GameTrans as administrator).
+
+After the first setup, GameTrans stays in the system tray. **Double-click the tray icon to reopen the startup page** and switch the target game directly under **Status**; the tray menu can translate, re-select the region, open the glossary, run network diagnostics, open Settings or exit.
+
+## Interface overview
+
+<p align="center">
+  <a href="docs/images/en/overview.png"><img src="docs/images/en/overview.png" alt="GameTrans interface overview: Startup, in-game translation, Settings, Glossary and Target games" width="100%"></a>
+</p>
+
+Shown above: Startup, in-game translation (a real overlay sample and the F9 input box), the Text overlay card in Settings, Glossary and Target games. Click for full resolution; the complete Settings page is available as a [long screenshot](docs/images/en/settings.png). The interface supports Simplified Chinese / English.
 
 ## Usage
 
 ### Screen translation (default F8)
 
-```
-F8 ─┬─ overlay visible ─────────────────► hide and cancel in-flight request
-    └─ hidden ─┬─ no capture region ─────► open the region picker, then continue
-               └─ region set ───────────► capture → overlay shows "Recognizing…"
-                                          → vision model OCR + translation
-                                          → overlay shows translation and latency
-```
-
-- By default the overlay covers the capture region: it is anchored to the region's top-left corner, matches its width and extends downward when the translation is taller (unchanged from 1.8.0). Under Settings → **Text overlay** → **Position** it can instead sit flush against the top / bottom / left / right side of the region: same width as the region, height taken from the translation so the captured text stays visible; when the requested side lacks room it flips to the opposite one, and it falls back to covering the region when neither side fits.
-- Request failures are shown in the overlay instead of failing silently.
-- The direction comes from **Source language / Target language** in Settings; default `Auto → Chinese`.
+- If no region is set, `F8` opens the region picker first; otherwise it captures the current target game's region. The overlay shows "Recognizing…" first, then the translation and latency. Press `F8` again to hide the overlay and cancel an in-flight request; failures are also shown explicitly.
+- By default the overlay **covers the region** and extends downward at the same font size when the translation is longer. Under **Settings → Text overlay → Position**, it can instead sit flush above, below, left or right of the region: same width, height fitted to content, flipping to the opposite side when the requested side lacks room and falling back to covering the region when neither side fits. **Overflow** can also shrink the font to fit.
+- The direction comes from the screen translation's source / target languages; the default is `Auto → Chinese`.
 
 ### Input translation (default F9)
 
-```
-F9 ─► translucent input box anchored to the capture region
-    ─► type text → Enter
-    ─► model translates in the configured direction → clipboard → result shown in the box
-    ─► auto-closes after 3 s (any key cancels); Enter closes immediately
-```
-
-The direction comes from the **Input translation** source / target languages; default `Chinese → English`, independent of the screen direction.
-
-- The box actively grabs foreground keyboard focus. In games (borderless / exclusive fullscreen) a plain `Activate()` may be refused, so Enter / Esc would go to the game and the box could not be closed. Since 1.4.0 it uses `AttachThreadInput + SetForegroundWindow` with a short retry window, and stops retrying as soon as you switch back to the game.
-- `Esc` / `Enter` work anywhere in the window (even after clicking a button). The window is positioned in physical pixels, so per-monitor DPI no longer causes "visible but unclickable" offsets.
-- After a successful translation the box **always** auto-closes: 3 s when the copy succeeded, 5 s when the clipboard was busy (Enter retries the copy and closes immediately). Any key cancels the pending auto-close.
-- If the clipboard is temporarily occupied by another app, the status bar says "Clipboard busy; not copied" and Enter still closes the box immediately.
+- `F9` opens an input box anchored to the top-left corner of the region. Type your text and press `Enter`; the model translates it using the **Input translation** source / target languages, copies the translation to the clipboard and shows it in the box. The default direction is `Chinese → English`, independent of screen translation.
+- After a successful translation the window closes automatically: after 3 seconds when copying succeeded, or 5 seconds when the clipboard was busy. `Esc` closes it; `Enter` closes it immediately and retries the copy first if the clipboard was busy. Any other key cancels this auto-close timer so you can keep editing.
+- The box actively takes keyboard focus, and `Esc` / `Enter` work anywhere in the window. If another app is temporarily holding the clipboard, the status bar says "Clipboard busy; not copied" without blocking the window from closing.
 
 ### Simulated input (optional)
 
-Entry: Settings → **Translation** → **Simulated input: type the F9 result into the game (no clipboard)**, off by default.
+- Entry: Settings → Translation → **Simulated input: type the F9 result into the game (no clipboard)**, off by default. When enabled, the translation is shown briefly, the input box closes, and the text is typed straight into the current game window via `SendInput` without touching the clipboard.
+- **Open the in-game chat input first.** GameTrans never presses `Enter` to send the message; it only types the text, with line breaks and tabs converted to spaces. It returns the foreground to the game and verifies that the game window is focused before typing, falling back to the clipboard with a notice if that fails. Global hotkeys are suspended while typing.
+- If the game or accelerator runs as administrator, simulated keystrokes from a normal process are blocked by Windows (UIPI). Ticking the option shows a red warning immediately; saving offers **Restart as administrator**. GameTrans still runs unelevated by default, and choosing not to restart keeps the setting saved so the clipboard flow remains available.
 
-- When enabled, the F9 box shows the translation for a moment, then closes and types it into the current game window with `SendInput` (Unicode characters) instead of writing the clipboard — useful when the game cannot paste, or pasting triggers anti-cheat.
-- Open the in-game **chat input box first**; the app does not press Enter for you, it only types the text. Line breaks and tabs in the translation are turned into spaces to avoid accidentally sending the message.
-- The app first returns the foreground to the game and verifies the game window is focused again before typing. If it cannot switch back, or the game runs as administrator and blocks simulated input, it falls back to copying the translation to the clipboard and tells you.
-- Global hotkeys are suspended while typing, so characters in the translation cannot trigger a bound hotkey.
-- **When administrator rights are needed**: if the game or accelerator runs elevated, Windows (UIPI) blocks `SendInput` from a non-elevated process. Ticking simulated input shows a red warning right away; on save, a dialog explains the issue and offers **Restart as administrator** (or "Not now"). The app still starts unelevated by default — elevation is opt-in. Cancelling the restart keeps the setting saved and the clipboard flow working.
+### Hotkeys
 
-### UI language
+- Entry: Settings → **Hotkeys & capture region**. Click **Translate hotkey**, **Input hotkey** or **Select-region hotkey**, then press the desired combination to record it; press `Esc` to cancel. Translate / input default to `F8` / `F9`; select-region is unbound by default and can be cleared again.
+- Supported keys include letters, digits, F-keys, arrow keys, `Home` / `End`, and the mouse middle button, side button 1 and side button 2. Modifiers `Ctrl` / `Alt` / `Shift` / `Win` can be combined, for example `Ctrl+Mouse Side 1`.
+- Keyboard hotkeys are registered with `RegisterHotKey` first, with `GetAsyncKeyState` polling as a fallback, so they still work when registration fails or a game does not deliver the hotkey message; no global keyboard hook is installed. Mouse buttons can only be polled, so if the game also binds the same button, both will respond.
 
-Entry: Settings → **Interface** → **Language**.
+### Target games and glossary
 
-- Switch between **简体中文 / English**. The change applies immediately; no restart needed.
-- The Settings window rebuilds in place with the new language (other unsaved edits are kept); the startup page, tray menu, input box and glossary pick up the new language the next time they open.
-- The language also drives the **Target API** default: Chinese → DeepSeek China, other languages → DeepSeek International.
-- Stored as `ui.language` in the settings file.
+- **Target game**: the built-in **General** entry is the default (its prompt names no specific title) and cannot be deleted. **Edit…** adds, renames or deletes games. After saving in the editor, still click **Save** in Settings. Switching the target game on the startup page saves immediately and refreshes the region / glossary status. Each game stores its own capture region and glossary, and switching games switches both together.
+- **Glossary**: open it from the startup page's **Glossary**, tray menu **Glossary / Slang…**, or Settings → **Glossary**. The left column holds the in-game term and the right column its meaning in context. Batch import accepts one `term=meaning` per line; Tab or `|` separators also work. Each game has its own glossary, up to 200 entries stored and the first 60 sent in the prompt.
 
-### Target API (DeepSeek China / International)
+### Interface language and target API
 
-Entry: Settings → **Model API** → **Target API**.
+- Under Settings → Interface → **Language**, switch between **Simplified Chinese / English** without restarting. Settings rebuilds in place with the new language and keeps unsaved edits; other open windows use the new language the next time they open. The UI language also selects the default target API: Chinese UI defaults to China, other languages to International. Once you choose a target API manually, later language changes do not override it.
+- Both target API options use `https://api.deepseek.com` as their default endpoint; they differ in their open-platform entry, documentation language and account region (International supports email sign-up and USD top-up). Links: [China platform](https://platform.deepseek.com/) · [Chinese API docs](https://api-docs.deepseek.com/zh-cn/) · [International platform](https://platform.deepseek.com/) · [API docs](https://api-docs.deepseek.com/).
+- Switching the option resets Base URL to that preset. To use a custom gateway, edit Base URL directly; it will not be overwritten automatically.
 
-| Option | Default base URL | Open platform | API docs |
-|---|---|---|---|
-| DeepSeek China | `https://api.deepseek.com` | [platform.deepseek.com](https://platform.deepseek.com/) | [api-docs.deepseek.com/zh-cn](https://api-docs.deepseek.com/zh-cn/) |
-| DeepSeek International | `https://api.deepseek.com` | [platform.deepseek.com](https://platform.deepseek.com/) | [api-docs.deepseek.com](https://api-docs.deepseek.com/) |
+### Network diagnostics and updates
 
-- DeepSeek officially serves both Chinese and overseas accounts from the **same endpoint**, `https://api.deepseek.com`. The two options differ in the open-platform entry, documentation language and account region (the international platform supports email sign-up and USD top-up); Settings shows the matching **Open platform / API docs / Website** links.
-- Switching the option resets the base URL to that preset; a custom gateway can still be entered manually in Base URL and is not overwritten.
-- Chinese UI defaults to China; other languages default to International. If you change the target API manually, switching the UI language will not override your choice.
-
-### Network issues and diagnostics
-
-With some accelerator modes (for example Thunder's "Mode 2"), VPNs or system proxies, DNS may be hijacked or stop working entirely: the game works, but browsers, `ping` and API requests all fail to resolve hosts. GameTrans translates those system errors into actionable messages:
-
-- On startup it probes the network once (DNS + TCP, no HTTP data) and shows **Network** status on the startup page: OK / DNS lookup failed / unreachable / timed out, with advice when it fails.
-- Tray menu → **Network diagnostics…** re-runs the probe on demand and shows the full result (endpoint, latency, cause and suggestions).
-- When F8 hits a network error, the overlay no longer just says "No such host is known"; it states that DNS resolution failed and suggests: disable or switch the accelerator mode and retry, set the system DNS to `223.5.5.5` / `1.1.1.1`, and verify a browser can open `https://api.deepseek.com`.
-- DNS failures are deterministic, so the client no longer retries them after 700 ms; the TCP connect timeout is capped at 8 seconds so pressing F8 does not leave the UI hanging.
-
-### Update check
-
-Entry: startup page → **Status** → **Updates** → **Check**, or the tray menu **Check for updates…**. Automatic checking is off by default; enable **Check for updates automatically when the startup page opens** under Settings → **About**.
-
-- A manual check (or an enabled automatic check) queries GitHub Releases in the background — **no UI blocking, no popup**. The result appears in the **Updates** row:
-  - `Up to date (1.9.0)`;
-  - `Update available: v1.10.0 (current 1.9.0)`, with **GitHub release** and **QQ group 419733401 (click to copy)** entries below;
-  - `Check failed (try again later)` when the network is restricted, with the same GitHub / QQ group entries and no impact on translation.
-- Direct access to `api.github.com` can be blocked or slow in some networks, so the app tries several update sources in order and stops at the first success:
-  1. GitHub API direct;
-  2. `gh-proxy.com` (GitHub API mirror);
-  3. `r.jina.ai` (general web reader proxy);
-  4. jsDelivr Data API (tag list only, version-number fallback).
-- The check only sends GET requests for public version information — no API key, config, screenshots or any local data — and the result is not written to disk.
-- The **Check for updates automatically when the startup page opens** option lives in Settings → **About** (off by default). When it is off, the startup page shows **Automatic check off** and you can still press **Check**. Each source has a 6-second timeout and later sources are skipped once one succeeds.
-
-### Hotkey binding
-
-Entry: Settings → **Hotkeys & capture region**.
-
-- Click **Translate hotkey** or **Input hotkey**, then press the desired combination; press `Esc` to cancel recording.
-- **Select-region hotkey** is unbound by default: click it and press a combination; in game it opens the full-screen region picker directly. The adjacent **Clear** button unbinds it. No API key is required for this action.
-- Keyboard keys (letters, digits, F-keys, arrows, `Home` / `End`, etc.) and three mouse buttons are supported: **middle button**, **side button 1** and **side button 2**.
-- `Ctrl` / `Alt` / `Shift` / `Win` modifiers can be combined, e.g. `Ctrl+Mouse Side 1`.
-- Keyboard hotkeys are registered with `RegisterHotKey` first, with a `GetAsyncKeyState` poll every 15 ms on a dedicated background thread as a fallback: some games (DirectInput / exclusive fullscreen) keep keys away from the message pump, so registration may succeed while `WM_HOTKEY` never arrives — or the hotkey is already owned by another program. The two channels de-duplicate the same physical press, so nothing fires twice; no global keyboard hook is installed.
-- Mouse buttons can only be polled and cannot be intercepted, so **if the game binds the same mouse button, both respond**.
-
-### Target games and multi-game profiles
-
-Entry: Settings → **Translation** → **Target game**, or the startup page → **Status** → **Target game**.
-
-- The target game is a dropdown with a built-in **General** entry as the default; General produces a prompt without a specific title, suitable for games you have not profiled.
-- **Edit…** next to the dropdown adds, renames or deletes games; the built-in General entry cannot be deleted. Clicking Save in the editor returns to Settings — click **Save** there as well to write the config file.
-- **The capture region and glossary are stored per game**: switching to a game applies that game's region and glossary together, and different games never share them. The capture-region label in Settings, the glossary window and the startup page all show the current game.
-- Switching the game on the startup page takes effect immediately: it saves the selection right away and refreshes the region / glossary status, without opening Settings.
-- Upgrading from 1.7.x migrates the config automatically: a custom `prompt.gameName` becomes a game profile with the same name and takes over the old capture region and glossary; the old default title or an empty name is folded into **General**.
-
-### Glossary / slang table
-
-Constrains the translation of in-game abbreviations, slang, item and location names.
-
-- Entry: startup page **Glossary**, tray menu **Glossary / Slang…**, or Settings → **Glossary**.
-- Each target game keeps its **own glossary**; the window title and header show the current game, and switching games shows that game's entries.
-- Left column: the term; right column: what it means in this game.
-- Batch import: one `term=meaning` per line; Tab or `|` also work.
-- Up to 200 entries stored, the first 60 are sent in the prompt.
+- On startup GameTrans probes the network once (DNS + TCP, without sending HTTP data). The startup page shows **Network** as OK / DNS lookup failed / unreachable / timed out, with troubleshooting advice on failure. Tray menu → **Network diagnostics…** reruns the probe on demand and shows the endpoint, latency and cause. When `F8` hits a network error, the overlay also gives actionable advice.
+- Check for updates manually from the startup page's **Updates** row or tray menu → **Check for updates…**. You can also enable **Check for updates automatically when the startup page opens** under Settings → **About** (off by default). Checks run in the background, never block the UI and never pop up; when an update is available or a check fails, the startup page keeps links to the GitHub release page and QQ group.
+- Update sources are tried in order: GitHub API direct → `gh-proxy.com` → `r.jina.ai` → jsDelivr, with a 6-second timeout per source and stopping at the first success. Requests only read public version information and carry no API key, configuration, screenshots or local data; the result is not written to disk.
 
 ## Configuration
 
-Config directory: `%APPDATA%\GameTrans\`
-
-| File | Description |
-|---|---|
-| `settings.json` | All settings |
-| `GameTrans.log` | Runtime log (rotated above 2 MB) |
-
-Put a `portable.txt` next to the executable, or set the `GAMETRANS_DATA` environment variable, to use a portable/custom config directory.
+The default config directory is `%APPDATA%\GameTrans\`: `settings.json` stores all settings, and `GameTrans.log` is the runtime log (rotated above 2 MB). Place `portable.txt` next to the executable, or set the `GAMETRANS_DATA` environment variable, to use a portable / custom config directory.
 
 <details>
-<summary>Settings fields</summary>
+<summary>Settings field reference</summary>
 
 | Group | Field | Description |
 |---|---|---|
 | `ui` | `language` | UI language: `zh` / `en`, default `zh` |
-| `api` | `site` | Target API: `cn` China / `intl` International; empty or invalid follows the UI language |
-| | `baseUrl` | Endpoint, default `https://api.deepseek.com` (custom gateways allowed) |
-| | `model` | Model name, default `deepseek-flash` |
-| | `apiKeyProtected` | DPAPI-encrypted API key (written by the app, never store plain text here) |
-| | `detail` | `high` / `original` keep image detail; `low` downscales to 512×512 |
-| | `maxTokens` / `temperature` / `timeoutSeconds` | Defaults 2048 / 0.2 / 90 |
-| `prompt` | `sourceLanguage` / `targetLanguage` | Screen translation direction, language codes `auto` / `zh` / `en` / `ko` / `ja` / `ru`, default `auto` → `zh` |
-| | `inputSourceLanguage` / `inputTargetLanguage` | F9 direction, same codes (source may be `auto`), default `zh` → `en` |
-| | `outputMode` | `translated` only translation / `bilingual` original + translation / `ocr` OCR only |
-| | `extraInstruction` | Extra instructions; `systemPrompt` empty means the built-in template |
-| `games` | `current` | Current target game name, default `通用` (built-in, cannot be deleted) |
-| | `list[]` | Game profiles, each `{ name, region, glossary }` |
-| | `list[].region` | That game's own capture region; same fields as the old top-level `region` (`hasRegion` / `left` / `top` / `right` / `bottom`, virtual-desktop physical pixels) |
-| | `list[].glossary` | That game's own glossary, an array of `{ term, meaning }` |
-| `overlay` | `bgColor` / `bgOpacity` | Background color and opacity |
-| | `textColor` / `fontFamily` / `fontSize` | Text style |
-| | `padding` / `cornerRadius` / `borderColor` / `borderThickness` | Padding, corner radius, border |
-| | `textAlign` / `verticalAlign` | Alignment |
-| | `showStatus` / `textShadow` | Latency status, text shadow |
-| | `autoScaleFont` / `minFontSize` | Font auto-scaling and its lower bound |
-| | `overflowMode` | `expand` downward / `shrink` to fit |
-| | `placement` | Overlay position: `overlay` cover the region (default) / `above` / `below` / `left` / `right`; flips to the opposite side when the requested one lacks room and falls back to covering the region when neither side fits; empty or invalid means `overlay` |
-| | `clickThrough` | Click-through |
-| | `excludeFromCapture` | Exclude the overlay from capture / recording (`WDA_EXCLUDEFROMCAPTURE`), default `true`; when on, NVIDIA Instant Replay is force-stopped — set to `false` if you record with NVIDIA |
-| `hotkeys` | `translateVk` / `translateMods` | Screen translation hotkey, default `F8` (`0x77`); mouse middle / side1 / side2 are `0x04` / `0x05` / `0x06` |
-| | `inputVk` / `inputMods` | Input translation hotkey, default `F9` (`0x78`), same key codes |
-| | `regionVk` / `regionMods` | Select-region hotkey, default `0` = unbound; same key codes |
-| `behavior` | `showStartupWindow` / `inputOpacity` | Startup page toggle, input box opacity |
-| | `checkUpdates` | Check for updates automatically when the startup page opens, default `false`; requests only public version information and stores nothing |
-| | `showLatency` / `copyInputResult` / `simulateInput` | Latency display, auto-copy, simulated input (type F9 result into the game, default `false`; requires an elevated restart when the game / accelerator runs as administrator) |
+| `api` | `site` | Target API: `cn` China / `intl` International; missing or invalid values follow the UI language |
+| | `baseUrl` · `model` | Endpoint defaults to `https://api.deepseek.com` (custom gateways allowed); model defaults to `deepseek-flash` |
+| | `apiKeyProtected` | DPAPI-encrypted API key, written by the app; never store plain text here |
+| | `detail` · `maxTokens` · `temperature` · `timeoutSeconds` | `detail`: `high` / `original` keep image detail, `low` downscales to 512×512 (default `high`); defaults `2048` / `0.2` / `90` for the rest |
+| `prompt` | `sourceLanguage` / `targetLanguage` | Screen translation direction; language codes `auto` / `zh` / `en` / `ko` / `ja` / `ru`; default `auto` → `zh` |
+| | `inputSourceLanguage` / `inputTargetLanguage` | F9 direction, same language codes (source may be `auto`); default `zh` → `en` |
+| | `outputMode` · `extraInstruction` · `systemPrompt` | `outputMode`: `translated` only translation / `bilingual` original + translation / `ocr` OCR only; `extraInstruction` adds instructions; empty `systemPrompt` uses the built-in template |
+| `games` | `current` · `list[]` | Current target game, default `通用` (built-in, not deletable); each list item is `{ name, region, glossary }` |
+| | `region` · `glossary` | Per-game capture region and glossary; `region` fields are `hasRegion` / `left` / `top` / `right` / `bottom` (virtual-desktop physical pixels); `glossary` is an array of `{ term, meaning }` |
+| `overlay` | `bgColor` / `bgOpacity` · `textColor` / `fontFamily` / `fontSize` | Background and text style |
+| | `padding` / `cornerRadius` / `borderColor` / `borderThickness` · `textAlign` / `verticalAlign` | Padding, corner radius, border and alignment |
+| | `showStatus` · `textShadow` · `autoScaleFont` / `minFontSize` | Latency status, text shadow, font auto-scaling and lower bound |
+| | `overflowMode` · `placement` | `expand` downward / `shrink` to fit; `placement` is `overlay` cover (default) / `above` / `below` / `left` / `right`; flips when a side lacks room and falls back to covering when neither fits |
+| | `clickThrough` · `excludeFromCapture` | Click-through; exclude the overlay from screenshots / recordings, default `true`. When on, NVIDIA Instant Replay is stopped; set it to `false` if you record with NVIDIA |
+| `hotkeys` | `translateVk` / `translateMods` · `inputVk` / `inputMods` · `regionVk` / `regionMods` | Screen translation defaults to `F8` (`0x77`), input translation to `F9` (`0x78`), select-region to `0` (unbound); mouse middle / side1 / side2 are `0x04` / `0x05` / `0x06` |
+| `behavior` | `showStartupWindow` / `inputOpacity` · `checkUpdates` · `showLatency` / `copyInputResult` / `simulateInput` | Startup window (default `true`) and input opacity; automatic update checks default `false`; latency display and auto-copy default `true`, simulated input defaults to `false` |
 
-> Since 1.8.0 the capture region and glossary live in `games.list[]`; the top-level `region` and `prompt.gameName` / `prompt.glossary` are no longer written. Upgrading migrates the old config automatically: a custom title becomes a game profile of the same name, while the old default title or an empty name is folded into **General**; the first save writes the new format.
->
-> When upgrading from 1.2.x or earlier, legacy language names (such as `中文（简体）`, `English`, `自动识别`, `俄文`) are normalized to language codes automatically; no manual edits needed.
+> Since 1.8.0, capture regions and glossaries live in `games.list[]`; top-level `region` and `prompt.gameName` / `prompt.glossary` are no longer written. Upgrades migrate automatically: a custom game title becomes a profile with the same name, while the old default title or an empty name is folded into **General**; the first save writes the new format. Legacy language names from 1.2.x and earlier are also normalized to language codes automatically.
 
 </details>
 
 ## How it works
 
 ```
-┌──────────────┐   RegisterHotKey    ┌──────────────┐
-│ Win32 hotkeys│ ──────────────────► │  TrayApp     │
-└──────────────┘                     └──────┬───────┘
-                                            │
-                    ┌───────────────────────┼────────────────────────┐
-                    ▼                       ▼                        ▼
-            ┌──────────────┐        ┌──────────────┐        ┌────────────────┐
-            │ ScreenCapture│        │ DeepSeekClient│       │ OverlayWindow  │
-            │ GDI BitBlt   │ ─────► │ chat/completions │ ───► │ layered window │
-            └──────────────┘  PNG   └──────────────┘  text  └────────────────┘
+Win32 hotkeys → GDI BitBlt capture → DeepSeek vision model (chat/completions) → WPF transparent overlay
 ```
 
-See [docs/DESIGN.md](docs/DESIGN.md) for capture coordinates, overlay styling, localization and target-API design, and known limitations.
+Input translation reuses the DeepSeek client and delivers the result through the clipboard or `SendInput`. See [docs/DESIGN.md](docs/DESIGN.md) for capture coordinate conversion, overlay window styling, localization, target API design and known limitations.
 
 ## Build & release
 
 ```powershell
-# Build (solution; can be opened directly in Visual Studio 2022 / Rider)
+# Build (open the solution directly in Visual Studio 2022 / Rider; requires the .NET 9 SDK)
 dotnet build GameTrans.sln -c Release
 
-# Publish single file (win-x64 / self-contained) and run the self-test
+# Publish a win-x64 self-contained single file and run the self-test automatically
 powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 ```
 
-The output lands in `dist/` as `GameTrans_v1.9.0.exe` (version taken from the project file); it is a self-contained single file ready to distribute, and GitHub Release uploads use the same file name.
-
-Self-test:
+The output lands in `dist/` as a file such as `GameTrans_v1.9.0.exe` (version taken from the project file), ready to distribute or upload to a GitHub Release. To run the self-test separately:
 
 ```powershell
 dist\GameTrans_v1.9.0.exe --selftest .\out
@@ -320,75 +167,76 @@ dist\GameTrans_v1.9.0.exe --selftest .\out
 
 ## Command-line options
 
+<details>
+<summary>Command-line options (development, demos and diagnostics)</summary>
+
 | Option | Description |
 |---|---|
-| `--selftest <dir> [--headless]` | Headless self-test, writes `report.txt` and intermediate files; `--headless` skips screen-related checks (CI) |
+| `--selftest <dir> [--headless]` | Headless self-test; writes `report.txt` and intermediate files. `--headless` skips screen-related checks (for CI) |
 | `--set-key <API_KEY>` | Encrypt and save the API key |
 | `--api-test <API_KEY>` | Text probe to verify connectivity |
 | `--api-text <API_KEY> <text>` | Translate text in the F9 direction |
 | `--api-vision <API_KEY> <image>` | Run vision translation on an image |
-| `--lang <zh\|en>` | UI language for off-screen demos/self-test (used to generate bilingual screenshots) |
+| `--lang <zh\|en>` | UI language for off-screen demos / self-test |
 | `--demo-startup <png>` | Off-screen render of the startup page |
 | `--demo-admin-prompt <png>` | Off-screen render of the simulated-input elevation prompt |
 | `--demo-glossary <png>` | Off-screen render of the glossary |
 | `--demo-games <png>` | Off-screen render of the target-game editor |
 | `--demo-settings <png>` | Off-screen render of the full settings page |
-| `--demo-overlay <x> <y> <w> <h>` | Show the overlay at the given position |
+| `--demo-overlay <x> <y> <w> <h>` | Show the overlay at the specified position |
 | `--demo-compose <png> <w> <h>` | Lay out and off-screen render the overlay for a region size |
 | `--demo-input <png>` | Off-screen render of the input box |
 | `--demo-selector` | Briefly open the region selector for verification |
 
+</details>
+
 ## FAQ
 
-**After enabling an accelerator / VPN / proxy, browsers, `ping` and GameTrans all fail to resolve hosts (DNS failure)**
-This is common when an accelerator rewrites system DNS but only proxies game traffic (Thunder "Mode 2", for example). GameTrans does not change your network settings, but it does: (1) show **DNS lookup failed** on the startup page and in tray → **Network diagnostics…**; (2) put actionable suggestions in the F8 overlay. Try disabling the accelerator or switching its mode and retrying; set the system DNS to `223.5.5.5` / `1.1.1.1`; verify a browser can open `https://api.deepseek.com` before pressing `F8`. If you must keep the accelerator mode, add the DeepSeek API domain to its direct / bypass list.
+**After enabling an accelerator / VPN / proxy, browsers, `ping` and GameTrans all say the host can't be found?**
 
-**Pressing F8 force-stops NVIDIA Instant Replay ("GameTrans is preventing desktop recording")**
-By default the overlay carries `WDA_EXCLUDEFROMCAPTURE` (excluded from capture so its own translation is not re-recognized), and NVIDIA App / GeForce Experience desktop capture treats such a window as protected content, which force-stops Instant Replay. Since 1.6.0 the flag is optional: Settings → **Text overlay** → clear **Exclude overlay from capture**; the overlay is then hidden before each capture and restored afterwards, and NVIDIA recording keeps working (leave it on when you do not record). To keep the flag instead, open NVIDIA App with Alt+Z → Settings → Video capture and turn **Desktop capture** off so only the game is recorded. Instant Replay has to be re-enabled manually after it is stopped.
+This is common when an accelerator rewrites system DNS but only proxies game traffic (for example Thunder "Mode 2"). GameTrans never changes your network settings, but it explains the cause and suggests fixes on the startup page, under tray → **Network diagnostics…**, and in the `F8` overlay. Try disabling the accelerator or switching its mode; set system DNS to `223.5.5.5` / `1.1.1.1`; verify a browser can open `https://api.deepseek.com`. If you must keep the accelerator mode, add the DeepSeek API domain to its direct / bypass list.
 
-**Simulated input does not type into the game / saving Settings says administrator rights are required**
-Simulated input uses `SendInput`; when the game or accelerator runs elevated, Windows (UIPI) blocks typing from a non-elevated process. Ticking simulated input shows a red warning, and saving offers **Restart as administrator**. You can also exit and right-click the downloaded `GameTrans_v*.exe` → **Run as administrator**. To stay unelevated, turn simulated input off and keep using clipboard + manual paste.
+**Pressing F8 force-stops NVIDIA Instant Replay with "GameTrans is preventing desktop recording"?**
 
-**Hotkeys do nothing (single-key F8 / F9 ignored by some games)**
-Usually another program owns the hotkey (the game itself, recording/overlay tools, mouse drivers). Since 1.4.0 the app switches to a polling fallback automatically when `RegisterHotKey` fails or its callback never arrives, and says so in a toast; single keys generally keep working. If the game also binds the same key and both react, use a combination with modifiers (e.g. `Ctrl+F8`, `Alt+F9`). Mouse middle / side buttons cannot be registered with `RegisterHotKey` and are always polled.
+By default the overlay has `WDA_EXCLUDEFROMCAPTURE`, which NVIDIA desktop capture treats as protected content. Turn off **Exclude overlay from screenshots / recordings** under Settings → Text overlay: the overlay is then hidden before each capture and restored afterwards, so Instant Replay keeps working. To keep the flag, turn off **Desktop capture** in NVIDIA App so only the game is recorded. Re-enable Instant Replay manually after it is stopped.
 
-**F9 box cannot be closed / Enter or Esc do nothing / close button hard to hit**
-Fixed in 1.4.0: the box might never get real foreground focus in a game (the game holds the foreground lock), so Enter / Esc went to the game; and the old code only armed the 3 s auto-close when the copy succeeded, so a busy clipboard left the box open forever. The box now force-activates with a short retry, handles Enter / Esc at window level, always auto-closes after a successful translation (5 s when the copy failed), keeps status text from covering the buttons, and is positioned in physical pixels. If it still does not close, exit from the tray, restart, and attach `%APPDATA%\GameTrans\GameTrans.log` to your report.
+**Settings says administrator rights are required, or simulated input does not type into the game?**
 
-**The capture region / glossary changed after switching the target game**
-That is expected: the capture region and glossary are stored per target game, so switching the game also switches to that game's own settings. If a game has no region yet, pressing `F8` opens the region picker first; its glossary may also be empty. Switch the target game back to get the previous settings. The **Target game** dropdown on the startup page switches (and saves) immediately.
+First make sure the in-game chat input is open. If the game or accelerator runs elevated, `SendInput` from a normal process is blocked by UIPI: choose **Restart as administrator** when saving, or exit and right-click the downloaded exe → **Run as administrator**. To stay unelevated, turn off **Simulated input** and keep using the clipboard.
 
-**The Updates row keeps saying the check failed, or GitHub is unstable here**
-The app tries `api.github.com` directly first and then falls back to `gh-proxy.com`, `r.jina.ai` and jsDelivr, so it can still get the version on most networks. If every source times out (an accelerator taking over DNS, a corporate firewall, etc.), the startup page shows **Check failed (try again later)** and keeps the GitHub / QQ group entries; retry with **Check** later. The check only reads public version information and does not affect translation. Automatic checking is off by default; enable it under Settings → **About**, or keep checking manually.
+**A hotkey does nothing, or both the game and GameTrans react?**
 
-**Nothing changed after switching to English?**
-The language applies immediately and the Settings window rebuilds in place. Other open windows (startup page, input box) apply it the next time they open; if the startup page is open, it is rebuilt after saving. Make sure you clicked **Save**.
+Another app—the game, recording / overlay tools or mouse drivers—usually owns the hotkey. Keyboard hotkeys enable a polling fallback when registration fails or no callback arrives; if the game also binds the same key, use a combination with modifiers (such as `Ctrl+F8`, `Alt+F9`). Mouse middle / side buttons can only be polled and cannot be intercepted, so both respond when the game binds the same button.
 
-**Why do China and International use the same endpoint?**
-DeepSeek officially serves Chinese and overseas accounts from `https://api.deepseek.com`. The two options select the open-platform entry, documentation language and account region; they do not change the API protocol. Use Base URL to point at a custom gateway if needed.
+**The F9 box will not close, or the clipboard is busy?**
 
-**Black screenshots / no overlay**
-The game is in exclusive fullscreen or the frame is DRM-protected. Switch to borderless windowed mode.
+The box actively takes foreground focus, and `Esc` / `Enter` work anywhere in the window. After a successful translation it always auto-closes (3 seconds on success, 5 seconds if the clipboard was busy). When the clipboard is busy the status bar says so, and `Enter` retries copying and closes immediately. If it still misbehaves, exit from the tray, reopen GameTrans, and attach `%APPDATA%\GameTrans\GameTrans.log` to your report.
 
-**Translation text is too small**
-Set **Overflow** to **Expand downward**, or increase the font size and disable **Auto-scale font to region** in Settings.
+**The capture region / glossary changed after switching the target game?**
 
-**API errors**
-`401` invalid key; `402` insufficient balance; `429` rate limited (the client retries once); raise `timeoutSeconds` or shrink the capture region on timeouts.
+That is expected: regions and glossaries are stored per target game and switch together. If a game has no region yet, pressing `F8` opens the picker first; switch back to restore the previous profile.
 
-**Multi-monitor and scaling**
-Coordinates are virtual-desktop physical pixels; cross-monitor selections work and each monitor is converted with its own DPI.
+**The Updates row keeps saying the check failed?**
+
+GameTrans tries multiple update sources in order, so most networks still obtain the version number. When every source times out or is restricted, it shows "Check failed (try again later)" and keeps the GitHub / QQ group entries for a later retry. Automatic checking is off by default and can be enabled under Settings → About; update checks do not affect translation.
+
+| Symptom | Fix |
+|---|---|
+| Black screenshots / no overlay | The game is probably exclusive fullscreen or DRM-protected; switch to borderless windowed mode. |
+| Translation text is too small | Set **Overflow** to **Expand downward**, or raise the font size and turn off **Auto-scale font to region**. |
+| API errors | `401` invalid key; `402` insufficient balance; `429` rate limited (the client retries once); for timeouts raise `timeoutSeconds` or shrink the capture region. |
+| Multiple monitors and scaling | Cross-monitor selection is supported; coordinates use virtual-desktop physical pixels, converted with each monitor's own DPI. |
 
 ## Privacy & security
 
-- The API key is encrypted with Windows DPAPI and can only be decrypted by the current user.
-- Screenshots are encoded to PNG in memory and sent only to the configured model endpoint; they are never written to disk.
-- No telemetry, analytics or data reporting. Only when automatic checking is enabled (off by default) or **Check** is pressed does the app request the public version number from GitHub (or the gh-proxy / Jina / jsDelivr mirrors); the request carries no API key, config, screenshots or any local data, and the result is shown on the startup page only and never written to disk.
-- The update check and network diagnostics are the only background network requests; there are no accounts, cloud sync or ads.
+- The API key is stored encrypted with Windows DPAPI and can only be decrypted by the current user.
+- Screenshots are encoded as PNG in memory and sent only to the configured model endpoint; they are never written to disk.
+- There is no telemetry, analytics, data reporting, account, cloud sync or advertising. Only manual update checks, or automatic checks when enabled (off by default), request the public version number; those requests carry no API key, configuration, screenshots or local data, and the result is shown only on the startup page and never written to disk. Update checks and network diagnostics are the only background network requests.
 
 ## Community
 
-- Project and issue tracker: [GitHub](https://github.com/ab-Royo/GameTrans) ([Issues](https://github.com/ab-Royo/GameTrans/issues))
+- GitHub: [ab-Royo/GameTrans](https://github.com/ab-Royo/GameTrans) · [Issues / feedback](https://github.com/ab-Royo/GameTrans/issues)
+- LINUX DO: [linux.do](https://linux.do)
 - QQ group: **419733401** (click the number in the startup page, Settings or the tray menu to copy it)
 - Bilibili: [ab_Roy's channel](https://m.bilibili.com/space/51952428)
 
@@ -396,8 +244,7 @@ Coordinates are virtual-desktop physical pixels; cross-monitor selections work a
 
 - This project is not affiliated with or endorsed by any game publisher, accelerator product or model provider.
 - The interaction model follows common practice among similar tools; the implementation and code are independently written.
-- Using this tool may violate the terms of service of some games; assess account risk yourself.
-- Model output may contain errors; API usage costs are borne by the user.
+- Using this tool may violate the terms of service of some games; assess account risk yourself. Model output may contain errors, and API usage costs are borne by the user.
 
 ## License
 
