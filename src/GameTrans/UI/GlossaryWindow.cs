@@ -63,6 +63,12 @@ public sealed class GlossaryWindow : Window
                 "The glossary is sent with the prompt; only the first 60 entries are used."),
             12, Theme.Sub));
 
+        var listScroll = new ScrollViewer
+        {
+            Content = _list,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        listScroll.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = Theme.ScrollBarStyle;
         var listBox = new Border
         {
             Background = Theme.CardBg,
@@ -70,11 +76,7 @@ public sealed class GlossaryWindow : Window
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(10),
-            Child = new ScrollViewer
-            {
-                Content = _list,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            },
+            Child = listScroll,
         };
 
         var addBtn = Theme.Btn(Loc.T("添加词条", "Add entry"), AddRow, false, 110);

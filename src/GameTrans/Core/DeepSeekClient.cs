@@ -53,7 +53,7 @@ public sealed class DeepSeekClient
                 ["image_url"] = new Dictionary<string, object?>
                 {
                     ["url"] = "data:image/png;base64," + b64,
-                    ["detail"] = s.Api.Detail,
+                    ["detail"] = s.Api.ScreenshotDetail,
                 },
             },
         };
@@ -111,26 +111,7 @@ public sealed class DeepSeekClient
 
             try
             {
-                var body = new Dictionary<string, object?>
-                {
-                    ["model"] = s.Api.Model,
-                    ["messages"] = new object[]
-                    {
-                        new Dictionary<string, object?>
-                        {
-                            ["role"] = "system",
-                            ["content"] = systemPrompt,
-                        },
-                        new Dictionary<string, object?>
-                        {
-                            ["role"] = "user",
-                            ["content"] = userContent,
-                        },
-                    },
-                    ["max_tokens"] = s.Api.MaxTokens,
-                    ["temperature"] = s.Api.Temperature,
-                    ["stream"] = false,
-                };
+                var body = BuildRequestBody(s, systemPrompt, userContent);
 
                 using var req = new HttpRequestMessage(HttpMethod.Post, BuildEndpoint(s.Api.BaseUrl));
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
@@ -196,6 +177,46 @@ public sealed class DeepSeekClient
         }
 
         return last;
+    }
+
+    /// <summary>
+    /// 构造 chat/completions 请求体。思考开关使用互斥的两种字段：
+    /// 关闭（默认）发送 thinking.type=disabled，避免隐藏思考拖慢翻译；
+    /// 打开发送 reasoning_effort=high。
+    /// </summary>
+    internal static Dictionary<string, object?> BuildRequestBody(AppSettings s, string systemPrompt,
+        object[] userContent)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["model"] = s.Api.Model,
+            ["messages"] = new object[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["role"] = "system",
+                    ["content"] = systemPrompt,
+                },
+                new Dictionary<string, object?>
+                {
+                    ["role"] = "user",
+                    ["content"] = userContent,
+                },
+            },
+            ["max_tokens"] = s.Api.MaxTokens,
+            ["temperature"] = s.Api.Temperature,
+            ["stream"] = false,
+        };
+        if (s.Api.EnableThinking)
+        {
+            body["reasoning_effort"] = "high";
+        }
+        else
+        {
+            body["thinking"] = new Dictionary<string, object?> { ["type"] = "disabled" };
+        }
+
+        return body;
     }
 
     private static string BuildEndpoint(string baseUrl)

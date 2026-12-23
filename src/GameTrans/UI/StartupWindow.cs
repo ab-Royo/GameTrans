@@ -118,13 +118,12 @@ public sealed class StartupWindow : Window
         var close = new Button
         {
             Content = "✕",
+            Style = Theme.GhostButtonStyle,
             Width = 34,
             Height = 28,
             Margin = new Thickness(0, 12, 12, 0),
             FontSize = 14,
-            Foreground = Theme.Sub,
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
             Cursor = Cursors.Hand,
         };
         close.Click += (_, _) => Hide();

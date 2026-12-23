@@ -24,6 +24,10 @@ internal static class Theme
 
     public static readonly FontFamily Font = new("Microsoft YaHei UI, Segoe UI, Microsoft YaHei");
     public static readonly FontFamily Mono = new("Cascadia Mono, Consolas, Courier New");
+    public static readonly Style ScrollBarStyle = BuildScrollBarStyle();
+    public static readonly Style PrimaryButtonStyle = BuildButtonStyle(true);
+    public static readonly Style SecondaryButtonStyle = BuildButtonStyle(false);
+    public static readonly Style GhostButtonStyle = BuildGhostButtonStyle();
 
     static Theme()
     {
@@ -104,13 +108,10 @@ internal static class Theme
         var b = new Button
         {
             Content = text,
+            Style = primary ? PrimaryButtonStyle : SecondaryButtonStyle,
             FontFamily = Font,
             FontSize = 13,
             Padding = new Thickness(14, 7, 14, 7),
-            Background = primary ? Accent : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2C2F37")!),
-            Foreground = Text,
-            BorderBrush = primary ? Accent : Line,
-            BorderThickness = new Thickness(1),
             Cursor = System.Windows.Input.Cursors.Hand,
             HorizontalAlignment = HorizontalAlignment.Left,
         };
@@ -260,4 +261,206 @@ internal static class Theme
 
     public static bool TryParseDouble(string s, out double v) =>
         double.TryParse((s ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v);
+
+    /// <summary>
+    /// 标准按钮的深色主题样式：主按钮 / 次按钮分别配色，悬停和按下都保持文字为亮色，
+    /// 不再让 WPF 默认模板接管（默认浅色高亮 + 白字会导致看不清）。
+    /// </summary>
+    private static Style BuildButtonStyle(bool primary)
+    {
+        var bg = primary ? Color.FromRgb(0x7C, 0x6B, 0xFF) : Color.FromRgb(0x2C, 0x2F, 0x37);
+        var border = primary ? Color.FromRgb(0x7C, 0x6B, 0xFF) : Color.FromRgb(0x32, 0x35, 0x3D);
+        var hoverBg = primary ? Color.FromRgb(0x6F, 0x5F, 0xF5) : Color.FromRgb(0x38, 0x3C, 0x4B);
+        var hoverBorder = primary ? Color.FromRgb(0xA7, 0x9B, 0xFF) : Color.FromRgb(0x7C, 0x6B, 0xFF);
+        var pressedBg = primary ? Color.FromRgb(0x65, 0x55, 0xE8) : Color.FromRgb(0x45, 0x4A, 0x5D);
+        var pressedBorder = primary ? Color.FromRgb(0xA7, 0x9B, 0xFF) : Color.FromRgb(0x7C, 0x6B, 0xFF);
+
+        var style = new Style(typeof(Button));
+        style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(bg)));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, Text));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(border)));
+        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(14, 7, 14, 7)));
+        style.Setters.Add(new Setter(Control.FontFamilyProperty, Font));
+        style.Setters.Add(new Setter(Control.FontSizeProperty, 13.0));
+        style.Setters.Add(new Setter(Control.TemplateProperty, BuildButtonTemplate(6)));
+
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(hoverBg)));
+        hover.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(hoverBorder)));
+        hover.Setters.Add(new Setter(Control.ForegroundProperty, Text));
+        style.Triggers.Add(hover);
+
+        var pressed = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
+        pressed.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(pressedBg)));
+        pressed.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(pressedBorder)));
+        pressed.Setters.Add(new Setter(Control.ForegroundProperty, Text));
+        style.Triggers.Add(pressed);
+
+        var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+        disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.55));
+        style.Triggers.Add(disabled);
+        return style;
+    }
+
+    private static Style BuildGhostButtonStyle()
+    {
+        var style = new Style(typeof(Button));
+        style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, Sub));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, Brushes.Transparent));
+        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+        style.Setters.Add(new Setter(Control.FontFamilyProperty, Font));
+        style.Setters.Add(new Setter(Control.FontSizeProperty, 13.0));
+        style.Setters.Add(new Setter(Control.TemplateProperty, BuildButtonTemplate(6)));
+
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Color.FromRgb(0x2E, 0x32, 0x40))));
+        hover.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(0x7C, 0x6B, 0xFF))));
+        hover.Setters.Add(new Setter(Control.ForegroundProperty, Text));
+        style.Triggers.Add(hover);
+
+        var pressed = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
+        pressed.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Color.FromRgb(0x35, 0x39, 0x52))));
+        pressed.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(0x7C, 0x6B, 0xFF))));
+        pressed.Setters.Add(new Setter(Control.ForegroundProperty, Text));
+        style.Triggers.Add(pressed);
+        return style;
+    }
+
+    private static ControlTemplate BuildButtonTemplate(double cornerRadius)
+    {
+        var template = new ControlTemplate(typeof(Button));
+        var border = new FrameworkElementFactory(typeof(Border), "buttonBorder");
+        border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+        border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+        border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
+        border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(cornerRadius));
+        border.SetValue(Border.SnapsToDevicePixelsProperty, true);
+
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(Button.ContentProperty));
+        presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+        presenter.SetValue(System.Windows.Documents.TextElement.ForegroundProperty,
+            new TemplateBindingExtension(Button.ForegroundProperty));
+        border.AppendChild(presenter);
+        template.VisualTree = border;
+        return template;
+    }
+
+    /// <summary>设置页滚动条：深色细轨 + 圆角滑块，悬停 / 拖动时使用主题高亮色，去掉系统默认箭头按钮。</summary>
+    private static Style BuildScrollBarStyle()
+    {
+        const string xaml = """
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <ControlTemplate x:Key="VerticalScrollBarTemplate" TargetType="{x:Type ScrollBar}">
+    <Grid Background="Transparent">
+      <Border Width="4" Margin="0,4,0,4" Background="#282B34" CornerRadius="2" HorizontalAlignment="Center"/>
+      <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
+        <Track.DecreaseRepeatButton>
+          <RepeatButton Command="{x:Static ScrollBar.PageUpCommand}" Focusable="False">
+            <RepeatButton.Template>
+              <ControlTemplate TargetType="{x:Type RepeatButton}">
+                <Border Background="Transparent"/>
+              </ControlTemplate>
+            </RepeatButton.Template>
+          </RepeatButton>
+        </Track.DecreaseRepeatButton>
+        <Track.IncreaseRepeatButton>
+          <RepeatButton Command="{x:Static ScrollBar.PageDownCommand}" Focusable="False">
+            <RepeatButton.Template>
+              <ControlTemplate TargetType="{x:Type RepeatButton}">
+                <Border Background="Transparent"/>
+              </ControlTemplate>
+            </RepeatButton.Template>
+          </RepeatButton>
+        </Track.IncreaseRepeatButton>
+        <Track.Thumb>
+          <Thumb MinHeight="30">
+            <Thumb.Template>
+              <ControlTemplate TargetType="{x:Type Thumb}">
+                <Border x:Name="ThumbBody" Margin="2,0,2,0" Background="#464B5E" CornerRadius="3"/>
+                <ControlTemplate.Triggers>
+                  <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="ThumbBody" Property="Background" Value="#7C6BFF"/>
+                  </Trigger>
+                  <Trigger Property="IsDragging" Value="True">
+                    <Setter TargetName="ThumbBody" Property="Background" Value="#A79BFF"/>
+                  </Trigger>
+                </ControlTemplate.Triggers>
+              </ControlTemplate>
+            </Thumb.Template>
+          </Thumb>
+        </Track.Thumb>
+      </Track>
+    </Grid>
+  </ControlTemplate>
+  <ControlTemplate x:Key="HorizontalScrollBarTemplate" TargetType="{x:Type ScrollBar}">
+    <Grid Background="Transparent">
+      <Border Height="4" Margin="4,0,4,0" Background="#282B34" CornerRadius="2" VerticalAlignment="Center"/>
+      <Track x:Name="PART_Track" Orientation="Horizontal" IsDirectionReversed="False">
+        <Track.DecreaseRepeatButton>
+          <RepeatButton Command="{x:Static ScrollBar.PageLeftCommand}" Focusable="False">
+            <RepeatButton.Template>
+              <ControlTemplate TargetType="{x:Type RepeatButton}">
+                <Border Background="Transparent"/>
+              </ControlTemplate>
+            </RepeatButton.Template>
+          </RepeatButton>
+        </Track.DecreaseRepeatButton>
+        <Track.IncreaseRepeatButton>
+          <RepeatButton Command="{x:Static ScrollBar.PageRightCommand}" Focusable="False">
+            <RepeatButton.Template>
+              <ControlTemplate TargetType="{x:Type RepeatButton}">
+                <Border Background="Transparent"/>
+              </ControlTemplate>
+            </RepeatButton.Template>
+          </RepeatButton>
+        </Track.IncreaseRepeatButton>
+        <Track.Thumb>
+          <Thumb MinWidth="30">
+            <Thumb.Template>
+              <ControlTemplate TargetType="{x:Type Thumb}">
+                <Border x:Name="ThumbBody" Margin="0,2,0,2" Background="#464B5E" CornerRadius="3"/>
+                <ControlTemplate.Triggers>
+                  <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="ThumbBody" Property="Background" Value="#7C6BFF"/>
+                  </Trigger>
+                  <Trigger Property="IsDragging" Value="True">
+                    <Setter TargetName="ThumbBody" Property="Background" Value="#A79BFF"/>
+                  </Trigger>
+                </ControlTemplate.Triggers>
+              </ControlTemplate>
+            </Thumb.Template>
+          </Thumb>
+        </Track.Thumb>
+      </Track>
+    </Grid>
+  </ControlTemplate>
+  <Style x:Key="GameTransScrollBarStyle" TargetType="{x:Type ScrollBar}">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Width" Value="10"/>
+    <Setter Property="MinWidth" Value="10"/>
+    <Setter Property="Margin" Value="2,2,0,2"/>
+    <Setter Property="Template" Value="{StaticResource VerticalScrollBarTemplate}"/>
+    <Style.Triggers>
+      <Trigger Property="Orientation" Value="Horizontal">
+        <Setter Property="Width" Value="Auto"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Height" Value="10"/>
+        <Setter Property="MinHeight" Value="10"/>
+        <Setter Property="Margin" Value="2,2,2,0"/>
+        <Setter Property="Template" Value="{StaticResource HorizontalScrollBarTemplate}"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+</ResourceDictionary>
+""";
+        var dictionary = (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(xaml);
+        return (Style)dictionary["GameTransScrollBarStyle"];
+    }
 }

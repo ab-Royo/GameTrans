@@ -33,6 +33,7 @@ src/GameTrans
    ├─ RegionSelectorWindow.cs  全屏冻结截图选区
    ├─ InputWindow.cs     F9 输入翻译
    ├─ SettingsWindow.cs  设置页
+   ├─ FoldPanel.cs       深色主题的折叠面板（默认折叠）
    ├─ StartupWindow.cs   启动页
    ├─ AdminPromptWindow.cs 模拟输入管理员权限提示 / 提权重启
    ├─ GlossaryWindow.cs  术语 / 黑话对照表
@@ -144,15 +145,18 @@ src/GameTrans
     { "role": "user", "content": [
       { "type": "text", "text": "<指令>" },
       { "type": "image_url", "image_url": {
-          "url": "data:image/png;base64,...", "detail": "high" } }
+          "url": "data:image/png;base64,...", "detail": "auto" } }
     ]}
   ],
   "max_tokens": 2048,
-  "temperature": 0.2
+  "temperature": 0.2,
+  "thinking": { "type": "disabled" }
 }
 ```
 
 - 图像仅出现在 user 消息；编码为 data URL，全程内存操作。
+- 请求中的 `image_url.detail` 来自配置 `api.screenshotDetail`（默认 `auto`，当前等同 `original`；可选 `auto` / `high` / `original` / `low`）。旧配置字段 `api.detail` 已作废：反序列化时忽略，不再迁移；保存后只写新字段 `screenshotDetail`。
+- 思考字段由设置 → 模型接口的「打开思考」开关决定（配置 `api.enableThinking`，默认 `false`），两种请求互斥：关闭发送 `thinking: { "type": "disabled" }` 且不发送 `reasoning_effort`，避免 `deepseek-flash` 默认 `high` 生成大量隐藏思考 token 拖慢翻译；开启发送 `reasoning_effort: "high"` 且不发送 `thinking`，会显著增加延迟且不建议日常开启。不提供 low / high / max 档位选择。
 - 429 与 5xx 自动重试一次（指数退避）。
 - 错误按 `status + 服务端 message` 透出，便于定位 Key、余额、限流与内容问题。
 - `SocketsHttpHandler.ConnectTimeout = 8s`：网络被加速器 / 代理接管时 TCP 连接可能长时间无响应，8 秒内连不上就直接按网络错误返回；HTTP 整体超时仍由 `api.timeoutSeconds` 控制。

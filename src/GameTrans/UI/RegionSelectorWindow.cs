@@ -148,22 +148,9 @@ public sealed class RegionSelectorWindow : Window
 
     private Button MakeToolButton(string text, bool primary, Action click)
     {
-        var b = new Button
-        {
-            Content = text,
-            FontFamily = Theme.Font,
-            FontSize = 13,
-            Padding = new Thickness(14, 6, 14, 6),
-            Margin = new Thickness(6, 0, 0, 0),
-            Background = primary
-                ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FF7C6BFF")!)
-                : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2C2F37")!),
-            Foreground = Brushes.White,
-            BorderBrush = Theme.Line,
-            BorderThickness = new Thickness(1),
-            Cursor = Cursors.Hand,
-        };
-        b.Click += (_, _) => click();
+        var b = Theme.Btn(text, click, primary);
+        b.Padding = new Thickness(14, 6, 14, 6);
+        b.Margin = new Thickness(6, 0, 0, 0);
         return b;
     }
 

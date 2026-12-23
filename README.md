@@ -15,6 +15,10 @@
   <img src="https://img.shields.io/badge/LANGUAGE-%E4%B8%AD%E6%96%87%20%2F%20English-C026AA?style=for-the-badge" alt="界面语言：中文 / English">
 </p>
 
+<p align="center">
+  <img src="docs/images/icon.png" alt="GameTrans 应用图标" width="112" height="112">
+</p>
+
 <h1 align="center">GameTrans 游译</h1>
 
 <p align="center">面向 PC 游戏的实时聊天翻译工具<br><sub><b>简体中文</b> · <a href="README.en.md">English</a></sub></p>
@@ -53,7 +57,7 @@
 - **多语言 · 多游戏**：源语言可自动识别，支持中 / 英 / 韩 / 日 / 俄；每个目标游戏独立保存识别区域与术语表，切换游戏即切换配置。
 - **快捷键**：键盘按键与鼠标中键 / 侧键均可用，可叠加修饰键。
 - **网络与更新**：启动页实时显示网络状态，可随时诊断；可选自动检查更新。
-- **界面与 API**：界面支持简体中文 / English；目标 API 可选 DeepSeek 中国站 / 国际站，默认跟随界面语言。
+- **界面与 API**：界面支持简体中文 / English；目标 API 可选 DeepSeek 中国站 / 国际站，默认跟随界面语言；「打开思考」默认关闭，避免隐藏思考拖慢翻译。
 - **原生体验**：叠加层点击穿透、不抢焦点；单文件免安装，默认无需管理员权限。
 
 ## 快速开始
@@ -111,6 +115,7 @@
 - 设置 → 界面 →「界面语言」可在**简体中文 / English** 间切换，无需重启。设置页会就地按新语言重建并保留未保存的修改，其它已打开窗口在下一次打开时使用新语言。语言同时决定默认目标 API：中文界面默认中国站，其它语言默认国际站；手动选过目标 API 后，切换语言不会覆盖。
 - 两个目标 API 均使用默认地址 `https://api.deepseek.com`，区别在于开放平台入口、文档语言与账号区域（国际站支持邮箱注册与美元充值）。入口与文档：[中国站平台](https://platform.deepseek.com/) · [中文 API 文档](https://api-docs.deepseek.com/zh-cn/) · [国际站平台](https://platform.deepseek.com/) · [国际 API 文档](https://api-docs.deepseek.com/)。
 - 切换选项会将 Base URL 重置为对应预设；需要自定义网关时可直接修改 Base URL，之后不会被自动覆盖。
+- 设置 → 模型接口 →「打开思考」默认关闭：关闭时请求发送 `thinking: { "type": "disabled" }`，大幅减少等待；开启后改发 `reasoning_effort: "high"`，会显著增加翻译延迟，不建议日常开启。只提供开关，不提供额外档位。
 
 ### 网络诊断与更新
 
@@ -131,7 +136,8 @@
 | `api` | `site` | 目标 API：`cn` 中国站 / `intl` 国际站；缺省或非法值按界面语言取默认 |
 | | `baseUrl` · `model` | 接口地址默认 `https://api.deepseek.com`（可自定义网关）；模型默认 `deepseek-flash` |
 | | `apiKeyProtected` | DPAPI 加密后的 API Key，由程序写入，勿手工填写明文 |
-| | `detail` · `maxTokens` · `temperature` · `timeoutSeconds` | `detail` 默认 `high`：`high` / `original` 保留原图细节，`low` 缩至 512×512；其余默认 `2048` / `0.2` / `90` |
+| | `screenshotDetail` · `maxTokens` · `temperature` · `timeoutSeconds` | `screenshotDetail` 默认 `auto`（当前等同 `original`）：`high` / `original` 保留原图细节，`low` 缩至 512×512；旧 `detail` 字段已作废、不再读取；其余默认 `2048` / `0.2` / `90` |
+| | `enableThinking` | 是否打开思考，默认 `false`：关闭发送 `thinking.type = "disabled"`（不发送 `reasoning_effort`），开启发送 `reasoning_effort: "high"`（不发送 `thinking`；显著增加翻译延迟，不建议开启） |
 | `prompt` | `sourceLanguage` / `targetLanguage` | 画面翻译方向，语言代码 `auto` / `zh` / `en` / `ko` / `ja` / `ru`，默认 `auto` → `zh` |
 | | `inputSourceLanguage` / `inputTargetLanguage` | F9 方向，语言代码同上（源语言可为 `auto`），默认 `zh` → `en` |
 | | `outputMode` · `extraInstruction` · `systemPrompt` | `outputMode`：`translated` 仅译文 / `bilingual` 原文+译文 / `ocr` 仅识别；`extraInstruction` 追加指令；`systemPrompt` 留空用内置模板 |
@@ -167,10 +173,10 @@ dotnet build GameTrans.sln -c Release
 powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 ```
 
-产物位于 `dist/`，文件名形如 `GameTrans_v1.9.0.exe`（版本号取自项目文件），可直接分发或上传 GitHub Release。需要单独自检时：
+产物位于 `dist/`，文件名形如 `GameTrans_v2.0.1.exe`（版本号取自项目文件），可直接分发或上传 GitHub Release。需要单独自检时：
 
 ```powershell
-dist\GameTrans_v1.9.0.exe --selftest .\out
+dist\GameTrans_v2.0.1.exe --selftest .\out
 ```
 
 ## 命令行参数

@@ -15,6 +15,10 @@
   <img src="https://img.shields.io/badge/LANGUAGE-Chinese%20%2F%20English-C026AA?style=for-the-badge" alt="Interface languages: Chinese / English">
 </p>
 
+<p align="center">
+  <img src="docs/images/icon.png" alt="GameTrans app icon" width="112" height="112">
+</p>
+
 <h1 align="center">GameTrans</h1>
 
 <p align="center">A real-time chat translator for PC games<br><sub><a href="README.md">简体中文</a> · <b>English</b></sub></p>
@@ -45,14 +49,14 @@ Press `F8` to capture a chosen screen region, let DeepSeek's vision model read a
 - **Languages & game profiles**: source language can be auto-detected, with Chinese / English / Korean / Japanese / Russian supported; each target game saves its own region and glossary, and switching games switches the whole profile.
 - **Hotkeys**: keyboard keys and mouse middle / side buttons, with modifiers and an optional select-region hotkey; a polling fallback kicks in when registration fails or a game swallows keys.
 - **Network & updates**: live network status and on-demand diagnostics on the startup page; optional automatic update checks try multiple fallback mirrors.
-- **UI & API**: interface in Simplified Chinese / English; choose DeepSeek China / International as the target API, defaulting to the UI language.
+- **UI & API**: interface in Simplified Chinese / English; choose DeepSeek China / International as the target API, defaulting to the UI language; **Enable thinking** is off by default so hidden reasoning does not slow translations.
 - **Native experience**: click-through overlay that never steals focus and can be excluded from capture / recording; a portable single file that runs unelevated by default.
 
 ## Quick start
 
 **Requirements**: Windows 10 2004 or later (x64) and a valid DeepSeek API key. The release is a self-contained single file, so no .NET runtime installation is needed and administrator rights are not required by default. Use **borderless windowed** or windowed mode for games; exclusive fullscreen may produce black screenshots or hide the overlay.
 
-1. Download the latest single-file build from [Releases](https://github.com/ab-Royo/GameTrans/releases), for example `GameTrans_v1.9.0.exe`, and launch it.
+1. Download the latest single-file build from [Releases](https://github.com/ab-Royo/GameTrans/releases), for example `GameTrans_v2.0.1.exe`, and launch it.
 2. On the startup page, click **Settings** to configure the app: under **Interface**, pick the language; under **Model API**, confirm the target API (it follows the UI language by default), enter your DeepSeek API key, click **Test connection**, then save; under **Translation**, choose the source and target languages and the target game (default **General**). To keep a separate capture region and glossary for a particular game, click **Edit…** next to Target game, add the game, then click **Save** in Settings.
 3. Click **Select region** on the startup page, drag over the in-game chat or subtitle area, and press `Enter` to confirm. The capture region belongs to the **current target game**; after switching games, select a region once for each game. You can also bind the optional **Select-region hotkey** under Settings → **Hotkeys & capture region** (unbound by default).
 4. Back in the game: press `F8` to translate the current screen and press it again to hide; press `F9`, type your text, and press `Enter` to copy the translation to the clipboard, then paste it into the game. If **Simulated input** is enabled in Settings, the translation is typed straight into the in-game chat box instead (open the chat input first; if the game runs elevated, restart GameTrans as administrator).
@@ -103,6 +107,7 @@ Shown above: Startup, in-game translation (a real overlay sample and the F9 inpu
 - Under Settings → Interface → **Language**, switch between **Simplified Chinese / English** without restarting. Settings rebuilds in place with the new language and keeps unsaved edits; other open windows use the new language the next time they open. The UI language also selects the default target API: Chinese UI defaults to China, other languages to International. Once you choose a target API manually, later language changes do not override it.
 - Both target API options use `https://api.deepseek.com` as their default endpoint; they differ in their open-platform entry, documentation language and account region (International supports email sign-up and USD top-up). Links: [China platform](https://platform.deepseek.com/) · [Chinese API docs](https://api-docs.deepseek.com/zh-cn/) · [International platform](https://platform.deepseek.com/) · [API docs](https://api-docs.deepseek.com/).
 - Switching the option resets Base URL to that preset. To use a custom gateway, edit Base URL directly; it will not be overwritten automatically.
+- Under Settings → Model API → **Enable thinking** (off by default): off sends `thinking: { "type": "disabled" }` to avoid hidden reasoning delays; on sends `reasoning_effort: "high"` instead, which significantly increases translation latency and is not recommended for everyday use. Only the on/off switch is provided — no extra effort levels.
 
 ### Network diagnostics and updates
 
@@ -123,7 +128,8 @@ The default config directory is `%APPDATA%\GameTrans\`: `settings.json` stores a
 | `api` | `site` | Target API: `cn` China / `intl` International; missing or invalid values follow the UI language |
 | | `baseUrl` · `model` | Endpoint defaults to `https://api.deepseek.com` (custom gateways allowed); model defaults to `deepseek-flash` |
 | | `apiKeyProtected` | DPAPI-encrypted API key, written by the app; never store plain text here |
-| | `detail` · `maxTokens` · `temperature` · `timeoutSeconds` | `detail`: `high` / `original` keep image detail, `low` downscales to 512×512 (default `high`); defaults `2048` / `0.2` / `90` for the rest |
+| | `screenshotDetail` · `maxTokens` · `temperature` · `timeoutSeconds` | `screenshotDetail` defaults to `auto` (currently equivalent to `original`): `high` / `original` keep image detail, `low` downscales to 512×512; the old `detail` field is ignored; defaults `2048` / `0.2` / `90` for the rest |
+| | `enableThinking` | Whether to enable thinking, default `false`: off sends `thinking.type = "disabled"` (no `reasoning_effort`), on sends `reasoning_effort: "high"` (no `thinking`; significantly increases translation latency; not recommended) |
 | `prompt` | `sourceLanguage` / `targetLanguage` | Screen translation direction; language codes `auto` / `zh` / `en` / `ko` / `ja` / `ru`; default `auto` → `zh` |
 | | `inputSourceLanguage` / `inputTargetLanguage` | F9 direction, same language codes (source may be `auto`); default `zh` → `en` |
 | | `outputMode` · `extraInstruction` · `systemPrompt` | `outputMode`: `translated` only translation / `bilingual` original + translation / `ocr` OCR only; `extraInstruction` adds instructions; empty `systemPrompt` uses the built-in template |
@@ -159,10 +165,10 @@ dotnet build GameTrans.sln -c Release
 powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 ```
 
-The output lands in `dist/` as a file such as `GameTrans_v1.9.0.exe` (version taken from the project file), ready to distribute or upload to a GitHub Release. To run the self-test separately:
+The output lands in `dist/` as a file such as `GameTrans_v2.0.1.exe` (version taken from the project file), ready to distribute or upload to a GitHub Release. To run the self-test separately:
 
 ```powershell
-dist\GameTrans_v1.9.0.exe --selftest .\out
+dist\GameTrans_v2.0.1.exe --selftest .\out
 ```
 
 ## Command-line options

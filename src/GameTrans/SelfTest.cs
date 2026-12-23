@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using GameTrans.Core;
@@ -57,6 +58,9 @@ internal static class SelfTest
             if (s.Prompt.InputTargetLanguage != Languages.English) throw new Exception("F9 默认目标语言应为英文");
             if (s.Behavior.SimulateInput) throw new Exception("模拟输入默认应关闭");
             if (!s.Behavior.CopyInputResult) throw new Exception("F9 默认应自动复制到剪贴板");
+            if (s.Api.EnableThinking) throw new Exception("「打开思考」默认应关闭");
+            if (s.Api.ScreenshotDetail != "auto")
+                throw new Exception("截图细节默认应为 auto: " + s.Api.ScreenshotDetail);
             if (!s.Overlay.ExcludeFromCapture) throw new Exception("叠加层默认应从截图 / 录制中排除");
             if (s.Behavior.CheckUpdates) throw new Exception("启动时自动检查更新默认应关闭");
             if (s.Games.Current != Games.Generic) throw new Exception("默认目标游戏应为「通用」");
@@ -69,12 +73,46 @@ internal static class SelfTest
             if (Math.Abs(back.Overlay.BgOpacity - s.Overlay.BgOpacity) > 1e-9) throw new Exception("往返不一致");
             if (back.Ui.Language != s.Ui.Language || back.Api.Site != s.Api.Site) throw new Exception("语言/站点未往返");
             if (back.Behavior.SimulateInput) throw new Exception("模拟输入往返异常");
+            if (back.Api.EnableThinking) throw new Exception("思考开关关闭状态未往返");
 
             s.Behavior.SimulateInput = true;
             var simJson = JsonSerializer.Serialize(s, AppSettings.JsonOpts);
             var simBack = JsonSerializer.Deserialize<AppSettings>(simJson, AppSettings.JsonOpts)
                           ?? throw new Exception("模拟输入反序列化失败");
             if (!simBack.Behavior.SimulateInput) throw new Exception("模拟输入未往返");
+
+            s.Api.EnableThinking = true;
+            var thinkJson = JsonSerializer.Serialize(s, AppSettings.JsonOpts);
+            var thinkBack = JsonSerializer.Deserialize<AppSettings>(thinkJson, AppSettings.JsonOpts)
+                            ?? throw new Exception("思考开关反序列化失败");
+            if (!thinkBack.Api.EnableThinking) throw new Exception("思考开关开启状态未往返");
+            s.Api.EnableThinking = false;
+
+            s.Api.ScreenshotDetail = "low";
+            var detailJson = JsonSerializer.Serialize(s, AppSettings.JsonOpts);
+            using (var detailDoc = JsonDocument.Parse(detailJson))
+            {
+                var apiNode = detailDoc.RootElement.GetProperty("api");
+                if (apiNode.TryGetProperty("detail", out _))
+                    throw new Exception("旧 detail 配置字段仍被序列化");
+                if (apiNode.GetProperty("screenshotDetail").GetString() != "low")
+                    throw new Exception("新 screenshotDetail 配置未写入");
+            }
+            var detailBack = JsonSerializer.Deserialize<AppSettings>(detailJson, AppSettings.JsonOpts)
+                             ?? throw new Exception("截图细节反序列化失败");
+            if (detailBack.Api.ScreenshotDetail != "low") throw new Exception("截图细节未往返");
+
+            // 旧字段 detail 作废：保留在旧配置里也不应被读取，新配置仍为默认 auto。
+            var legacyDetail = JsonSerializer.Deserialize<AppSettings>("{\"api\":{\"detail\":\"low\"}}",
+                                    AppSettings.JsonOpts) ?? throw new Exception("旧 detail 配置反序列化失败");
+            legacyDetail.Normalize();
+            if (legacyDetail.Api.ScreenshotDetail != "auto")
+                throw new Exception("旧 detail 字段不应覆盖新 screenshotDetail 默认值");
+
+            s.Api.ScreenshotDetail = "invalid";
+            s.Normalize();
+            if (s.Api.ScreenshotDetail != "auto") throw new Exception("非法截图细节未回退 auto");
+            s.Api.ScreenshotDetail = "auto";
 
             // 关闭「从截图 / 录制中排除」后必须原样往返（关闭状态不能被默认值覆盖回去）
             s.Overlay.ExcludeFromCapture = false;
@@ -672,6 +710,152 @@ internal static class SelfTest
             }
         });
 
+        Step("设置页“打开思考”默认关闭并带延迟提醒", () =>
+        {
+            try
+            {
+                Loc.SetLanguage(Loc.Chinese);
+                var s = new AppSettings();
+                s.Normalize();
+                var w = new SettingsWindow(s, _ => { });
+                if (w.ThinkingCheckedForTest) throw new Exception("“打开思考”复选框默认应未勾选");
+                if (w.ThinkingOptionForTest) throw new Exception("“打开思考”配置默认应为 false");
+                if (!w.ThinkingHintForTest.Contains("显著增加翻译延迟", StringComparison.Ordinal) ||
+                    !w.ThinkingHintForTest.Contains("不建议开启", StringComparison.Ordinal))
+                    throw new Exception("缺少思考延迟提醒: " + w.ThinkingHintForTest);
+
+                w.ToggleThinkingForTest(true);
+                if (!w.ThinkingOptionForTest) throw new Exception("勾选“打开思考”后配置未变为 true");
+                w.ToggleThinkingForTest(false);
+                if (w.ThinkingOptionForTest) throw new Exception("取消“打开思考”后配置未变为 false");
+                w.Close();
+
+                var enSettings = new AppSettings();
+                enSettings.Ui.Language = Loc.English;
+                enSettings.Normalize();
+                Loc.SetLanguage(Loc.English);
+                var wEn = new SettingsWindow(enSettings, _ => { });
+                if (!wEn.ThinkingHintForTest.Contains("significantly increases translation latency",
+                        StringComparison.OrdinalIgnoreCase))
+                    throw new Exception("英文思考延迟提醒异常: " + wEn.ThinkingHintForTest);
+                wEn.Close();
+            }
+            finally
+            {
+                Loc.SetLanguage(Loc.Chinese);
+            }
+        });
+
+        Step("设置页布局：高级折叠默认折叠", () =>
+        {
+            try
+            {
+                Loc.SetLanguage(Loc.Chinese);
+                var s = new AppSettings();
+                s.Normalize();
+                var w = new SettingsWindow(s, _ => { });
+                if (w.ApiAdvancedExpandedForTest) throw new Exception("模型接口“高级参数”默认应折叠");
+                if (w.PromptAdvancedExpandedForTest) throw new Exception("翻译行为“高级”默认应折叠");
+                if (w.ScreenshotDetailOptionForTest != "auto" || w.ScreenshotDetailValueForTest != "auto")
+                    throw new Exception($"截图细节下拉默认应为 auto，实际 option={w.ScreenshotDetailOptionForTest} value={w.ScreenshotDetailValueForTest}");
+
+                w.ToggleApiAdvancedForTest();
+                if (!w.ApiAdvancedExpandedForTest) throw new Exception("模型接口“高级参数”未能展开");
+                w.ToggleApiAdvancedForTest();
+                if (w.ApiAdvancedExpandedForTest) throw new Exception("模型接口“高级参数”未能收起");
+
+                w.TogglePromptAdvancedForTest();
+                if (!w.PromptAdvancedExpandedForTest) throw new Exception("翻译行为“高级”未能展开");
+                w.TogglePromptAdvancedForTest();
+                if (w.PromptAdvancedExpandedForTest) throw new Exception("翻译行为“高级”未能收起");
+                w.Close();
+            }
+            finally
+            {
+                Loc.SetLanguage(Loc.Chinese);
+            }
+        });
+
+        Step("下拉选项悬停高对比与设置页滚动条样式", () =>
+        {
+            var dd = new DropDown(new[] { "auto", "high", "low" }, "high", _ => { });
+            // 收起状态的下拉框本身也必须用自定义悬停样式，不能被系统默认浅色样式接管。
+            var mainHover = dd.Style?.Triggers.OfType<Trigger>()
+                .FirstOrDefault(t => t.Property == UIElement.IsMouseOverProperty);
+            if (mainHover == null) throw new Exception("下拉框主控件缺少悬停触发器");
+            var mainFg = mainHover.Setters.OfType<Setter>()
+                .FirstOrDefault(s => s.Property == Control.ForegroundProperty)?.Value as SolidColorBrush;
+            var mainBg = mainHover.Setters.OfType<Setter>()
+                .FirstOrDefault(s => s.Property == Control.BackgroundProperty)?.Value as SolidColorBrush;
+            var mainBorder = mainHover.Setters.OfType<Setter>()
+                .FirstOrDefault(s => s.Property == Control.BorderBrushProperty)?.Value as SolidColorBrush;
+            if (mainFg == null || mainBg == null || mainBorder == null)
+                throw new Exception("下拉框主控件悬停样式缺少前景色、背景色或边框色");
+            if (mainFg.Color != Theme.TextColor ||
+                mainBg.Color != Color.FromRgb(0x2E, 0x32, 0x40) ||
+                mainBorder.Color != Theme.AccentColor)
+                throw new Exception($"下拉框主控件悬停配色异常: fg={mainFg.Color} bg={mainBg.Color} border={mainBorder.Color}");
+
+            var buttons = dd.ItemButtonsForTest;
+            if (buttons.Count != 3) throw new Exception("下拉选项按钮数量异常");
+            foreach (var b in buttons)
+            {
+                var trigger = b.Style?.Triggers.OfType<Trigger>()
+                    .FirstOrDefault(t => t.Property == UIElement.IsMouseOverProperty);
+                if (trigger == null) throw new Exception("下拉选项缺少悬停触发器");
+                var fg = trigger.Setters.OfType<Setter>()
+                    .FirstOrDefault(s => s.Property == Control.ForegroundProperty)?.Value as SolidColorBrush;
+                var bg = trigger.Setters.OfType<Setter>()
+                    .FirstOrDefault(s => s.Property == Control.BackgroundProperty)?.Value as SolidColorBrush;
+                if (fg == null || bg == null) throw new Exception("下拉选项悬停样式缺少前景色或背景色");
+                if (fg.Color != Theme.TextColor ||
+                    bg.Color != Color.FromRgb(0x35, 0x39, 0x52))
+                    throw new Exception($"下拉选项悬停配色异常: fg={fg.Color} bg={bg.Color}");
+            }
+
+            if (Theme.ScrollBarStyle.TargetType != typeof(System.Windows.Controls.Primitives.ScrollBar))
+                throw new Exception("设置页滚动条样式目标类型异常");
+        });
+
+        Step("标准按钮悬停与按下样式", () =>
+        {
+            var primary = Theme.Btn("保存", () => { }, true);
+            var secondary = Theme.Btn("取消", () => { }, false);
+            foreach (var (name, button) in new[] { ("主按钮", primary), ("次按钮", secondary) })
+            {
+                if (button.Style == null) throw new Exception(name + "缺少样式");
+                if (!button.Style.Setters.OfType<Setter>().Any(s => s.Property == Control.TemplateProperty))
+                    throw new Exception(name + "缺少自定义模板");
+                foreach (var prop in new[] { UIElement.IsMouseOverProperty,
+                             System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty })
+                {
+                    var trigger = button.Style.Triggers.OfType<Trigger>()
+                        .FirstOrDefault(t => t.Property == prop);
+                    if (trigger == null) throw new Exception($"{name}缺少 {prop.Name} 触发器");
+                    var fg = trigger.Setters.OfType<Setter>()
+                        .FirstOrDefault(s => s.Property == Control.ForegroundProperty)?.Value as SolidColorBrush;
+                    var bg = trigger.Setters.OfType<Setter>()
+                        .FirstOrDefault(s => s.Property == Control.BackgroundProperty)?.Value as SolidColorBrush;
+                    var border = trigger.Setters.OfType<Setter>()
+                        .FirstOrDefault(s => s.Property == Control.BorderBrushProperty)?.Value as SolidColorBrush;
+                    if (fg == null || bg == null || border == null)
+                        throw new Exception($"{name} {prop.Name} 配色不完整");
+                    if (fg.Color != Theme.TextColor)
+                        throw new Exception($"{name} {prop.Name} 应保持亮色文字，实际 {fg.Color}");
+                }
+            }
+
+            var primaryHoverBg = primary.Style!.Triggers.OfType<Trigger>()
+                .FirstOrDefault(t => t.Property == UIElement.IsMouseOverProperty)!
+                .Setters.OfType<Setter>().First(s => s.Property == Control.BackgroundProperty).Value;
+            var secondaryHoverBg = secondary.Style!.Triggers.OfType<Trigger>()
+                .FirstOrDefault(t => t.Property == UIElement.IsMouseOverProperty)!
+                .Setters.OfType<Setter>().First(s => s.Property == Control.BackgroundProperty).Value;
+            if (Equals(primaryHoverBg, secondaryHoverBg))
+                throw new Exception("主 / 次按钮悬停背景不应相同");
+            if (Theme.GhostButtonStyle == null) throw new Exception("缺少幽灵按钮样式");
+        });
+
         var vs = ScreenCapture.VirtualScreen();
         var region = new RegionPx(vs.Left + Math.Max(0, vs.Width / 2 - 300),
             vs.Top + Math.Max(0, vs.Height / 2 - 130), 0, 0);
@@ -841,43 +1025,24 @@ internal static class SelfTest
         {
             var s = new AppSettings();
             s.Normalize();
-
-            var body = new Dictionary<string, object?>
+            var userContent = new object[]
             {
-                ["model"] = s.Api.Model,
-                ["messages"] = new object[]
+                new Dictionary<string, object?>
                 {
-                    new Dictionary<string, object?>
+                    ["type"] = "text",
+                    ["text"] = Prompts.ImageInstruction(s),
+                },
+                new Dictionary<string, object?>
+                {
+                    ["type"] = "image_url",
+                    ["image_url"] = new Dictionary<string, object?>
                     {
-                        ["role"] = "system",
-                        ["content"] = Prompts.System(s),
-                    },
-                    new Dictionary<string, object?>
-                    {
-                        ["role"] = "user",
-                        ["content"] = new object[]
-                        {
-                            new Dictionary<string, object?>
-                            {
-                                ["type"] = "text",
-                                ["text"] = Prompts.ImageInstruction(s),
-                            },
-                            new Dictionary<string, object?>
-                            {
-                                ["type"] = "image_url",
-                                ["image_url"] = new Dictionary<string, object?>
-                                {
-                                    ["url"] = "data:image/png;base64,<BASE64>",
-                                    ["detail"] = s.Api.Detail,
-                                },
-                            },
-                        },
+                        ["url"] = "data:image/png;base64,<BASE64>",
+                        ["detail"] = s.Api.ScreenshotDetail,
                     },
                 },
-                ["max_tokens"] = s.Api.MaxTokens,
-                ["temperature"] = s.Api.Temperature,
-                ["stream"] = false,
             };
+            var body = DeepSeekClient.BuildRequestBody(s, Prompts.System(s), userContent);
 
             var json = JsonSerializer.Serialize(body, AppSettings.JsonOpts);
             File.WriteAllText(Path.Combine(outDir, "request.image.sample.json"), json);
@@ -891,7 +1056,29 @@ internal static class SelfTest
 
             var model = node.RootElement.GetProperty("model").GetString();
             if (string.IsNullOrEmpty(model)) throw new Exception("model 为空");
-            log.AppendLine($"       model={model} 端点 {BuildEndpoint(s.Api.BaseUrl)}");
+
+            // 默认关闭思考：发送 thinking.type=disabled，不能同时携带 reasoning_effort。
+            if (node.RootElement.TryGetProperty("reasoning_effort", out _))
+                throw new Exception("关闭思考时不应发送 reasoning_effort");
+            var thinkingType = node.RootElement.GetProperty("thinking").GetProperty("type").GetString();
+            if (thinkingType != "disabled")
+                throw new Exception($"关闭思考时 thinking.type 应为 disabled，实际 {thinkingType}");
+            if (node.RootElement.GetProperty("stream").GetBoolean())
+                throw new Exception("stream 应为 false");
+
+            // 打开思考：只发送 reasoning_effort=high，不携带 thinking。
+            s.Api.EnableThinking = true;
+            var thinkingBody = DeepSeekClient.BuildRequestBody(s, Prompts.System(s), userContent);
+            var thinkingJson = JsonSerializer.Serialize(thinkingBody, AppSettings.JsonOpts);
+            File.WriteAllText(Path.Combine(outDir, "request.image.thinking.sample.json"), thinkingJson);
+            using var thinkingNode = JsonDocument.Parse(thinkingJson);
+            if (thinkingNode.RootElement.TryGetProperty("thinking", out _))
+                throw new Exception("打开思考时不应发送 thinking");
+            var highEffort = thinkingNode.RootElement.GetProperty("reasoning_effort").GetString();
+            if (highEffort != "high") throw new Exception($"打开思考时 reasoning_effort 应为 high，实际 {highEffort}");
+
+            log.AppendLine($"       model={model} 端点 {BuildEndpoint(s.Api.BaseUrl)} " +
+                           $"关闭:thinking.type={thinkingType} 打开:reasoning_effort={highEffort}");
         });
 
         Step("提示词生成（三种输出模式）", () =>

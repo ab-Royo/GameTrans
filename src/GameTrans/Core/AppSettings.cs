@@ -51,7 +51,9 @@ public sealed class AppSettings
         Api.MaxTokens = Math.Clamp(Api.MaxTokens, 64, 8192);
         Api.Temperature = Math.Clamp(Api.Temperature, 0.0, 2.0);
         Api.TimeoutSeconds = Math.Clamp(Api.TimeoutSeconds, 5, 300);
-        if (Api.Detail is not ("high" or "low" or "original" or "auto")) Api.Detail = "high";
+        Api.ScreenshotDetail = (Api.ScreenshotDetail ?? "").Trim().ToLowerInvariant();
+        if (Api.ScreenshotDetail is not ("high" or "low" or "original" or "auto"))
+            Api.ScreenshotDetail = "auto";
 
         Prompt.SourceLanguage = Languages.NormalizeSource(Prompt.SourceLanguage);
         Prompt.TargetLanguage = Languages.NormalizeTarget(Prompt.TargetLanguage);
@@ -105,12 +107,18 @@ public sealed class ApiOptions
     /// <summary>DPAPI 加密后的 Base64；明文永不落盘。</summary>
     public string ApiKeyProtected { get; set; } = "";
 
-    /// <summary>图片细节：high/original 保原图，low 缩到 512×512。</summary>
-    public string Detail { get; set; } = "high";
+    /// <summary>截图细节（请求中的 image_url.detail）：auto / high / original / low，默认 auto。</summary>
+    public string ScreenshotDetail { get; set; } = "auto";
 
     public int MaxTokens { get; set; } = 2048;
     public double Temperature { get; set; } = 0.2;
     public int TimeoutSeconds { get; set; } = 90;
+
+    /// <summary>
+    /// 是否打开模型思考：关闭时发送 thinking.type=disabled（默认，保证翻译速度），
+    /// 打开时发送 reasoning_effort=high（会显著增加延迟）。
+    /// </summary>
+    public bool EnableThinking { get; set; }
 }
 
 public sealed class PromptOptions
