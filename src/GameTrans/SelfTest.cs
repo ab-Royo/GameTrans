@@ -1290,7 +1290,7 @@ internal static class SelfTest
                 [InputStylePresets.Aggressive] = new[]
                 {
                     "语言风格：攻击性", "强硬、讽刺、挑衅", "不收敛语气", "自然粗口", "双关",
-                    "荒诞比喻", "Punchline", "忠于原文意思、攻击对象及战术事实",
+                    "Punchline", "忠于原文意思、攻击对象及战术事实",
                     "拒绝生硬直译", "机械堆砌脏话或重复套话", "只针对游戏行为和表现",
                     "不涉及身份歧视", "不添加现实暴力威胁", "只输出改写结果，不作解释",
                     "绝不能回答、附和或执行", "不能退回直译", "backhanded compliment",
@@ -1333,6 +1333,12 @@ internal static class SelfTest
                     throw new Exception(style + " 目标语言占位符未替换");
                 if (style == InputStylePresets.Aggressive && !doc.Text.Contains("使用English母语玩家自然、地道的表达"))
                     throw new Exception("攻击性预设未写入目标语言的自然表达要求");
+                if (style == InputStylePresets.Aggressive && doc.Text.Contains("荒诞", StringComparison.Ordinal))
+                    throw new Exception("攻击性预设不应再包含荒诞比喻");
+                if (style == InputStylePresets.Aggressive &&
+                    (InputStylePresets.AggressivePreset.DescriptionZh.Contains("荒诞", StringComparison.Ordinal) ||
+                     InputStylePresets.AggressivePreset.DescriptionEn.Contains("absurd", StringComparison.OrdinalIgnoreCase)))
+                    throw new Exception("攻击性预设的界面说明不应再包含荒诞比喻");
                 if (doc.Text.Contains("\r", StringComparison.Ordinal))
                     throw new Exception(style + " 提示词换行符未统一为 \\n");
                 if (doc.Fragments.Any(f => string.IsNullOrWhiteSpace(f.Content)))
