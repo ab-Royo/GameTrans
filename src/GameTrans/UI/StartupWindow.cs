@@ -80,10 +80,9 @@ public sealed class StartupWindow : Window
             if (index < 0 || index >= InputStylePresets.All.Length) return;
             _onSwitchInputStyle?.Invoke(InputStylePresets.All[index].Code);
         }, 190);
-        _inputStyleHint = Theme.L(Loc.T(
-            "仅用于 F9 输入翻译；打开 F9 后可用小键盘 ← / → 切换。",
-            "F9 input translation only; press Numpad ← / → inside F9 to switch."), 12, Theme.Sub);
+        _inputStyleHint = Theme.L("", 12, Theme.Sub);
         _inputStyleHint.Margin = new Thickness(0, 2, 0, 0);
+        RefreshInputStyleHint();
 
         _updateValue = Theme.L("", 13, Theme.Text, true);
         _updateHint = Theme.L("", 12, Theme.Sub);
@@ -302,6 +301,7 @@ public sealed class StartupWindow : Window
         _gameDrop.SetItems(_gameLabels, s.Games.CurrentProfile.DisplayName);
         _inputStyleDrop.SetItems(InputStylePresets.All.Select(p => p.DisplayName).ToArray(),
             InputStylePresets.Resolve(s.Prompt.InputStyle).DisplayName);
+        RefreshInputStyleHint();
 
         bool hasKey = !string.IsNullOrEmpty(s.Api.ApiKeyProtected);
         var site = ApiSites.Resolve(s.Api.Site);
@@ -343,6 +343,25 @@ public sealed class StartupWindow : Window
             ? Visibility.Visible
             : Visibility.Collapsed;
         UpdateNetworkText();
+    }
+
+    /// <summary>启动页语言预设提示：说明切换按键；攻击性预设额外显示使用提醒。</summary>
+    private void RefreshInputStyleHint()
+    {
+        var preset = InputStylePresets.Resolve(_s.Prompt.InputStyle);
+        var shortcut = Loc.T(
+            "仅用于 F9 输入翻译；在 F9 窗口内按数字键盘的 Num4 和 Num6 两个按键切换。",
+            "F9 input translation only; press Num4 or Num6 on the numeric keypad inside the F9 window to switch.");
+        if (preset.Code == InputStylePresets.Aggressive)
+        {
+            _inputStyleHint.Text = Loc.T(
+                "（会导致所有内容阴阳怪气，正常交流时勿使用）\n",
+                "(Makes everything sound sarcastic — do not use for normal conversation.)\n") + shortcut;
+        }
+        else
+        {
+            _inputStyleHint.Text = shortcut;
+        }
     }
 
     /// <summary>网络探测进行中（只在还没有成功结果时显示，避免每次打开启动页都闪一下）。</summary>

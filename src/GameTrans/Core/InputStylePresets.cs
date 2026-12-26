@@ -58,8 +58,8 @@ public static class InputStylePresets
         Code = Aggressive,
         NameZh = "攻击性",
         NameEn = "Aggressive",
-        DescriptionZh = "强硬、讽刺、挑衅，用自然粗口、双关和 Punchline 狠怼；只针对游戏行为与表现，不涉及身份歧视或现实暴力威胁。",
-        DescriptionEn = "Harsh, sarcastic and provocative: natural profanity, wordplay and punchlines; only about gameplay and performance.",
+        DescriptionZh = "强硬、讽刺、挑衅，用自然粗口、双关和 Punchline 狠怼；只针对游戏行为与表现，不涉及身份歧视或现实暴力威胁。（会导致所有内容阴阳怪气，正常交流时勿使用）",
+        DescriptionEn = "Harsh, sarcastic and provocative: natural profanity, wordplay and punchlines; only about gameplay and performance. (Makes everything sound sarcastic — do not use for normal conversation.)",
         PromptText =
             "语言风格：攻击性\n" +
             "这是攻击性改写，不是直译，也不是回答原文：使用强硬、讽刺、挑衅的口吻，把原文改写成有攻击力、有记忆点的发言，不收敛语气。" +
@@ -116,7 +116,7 @@ public static class InputStylePresets
         return 0;
     }
 
-    /// <summary>循环切换：delta=+1 为小键盘向右（自然 → 职业玩家 → 攻击性 → 自然），-1 为向左。</summary>
+    /// <summary>循环切换：delta=+1 为数字键盘 Num6（自然 → 职业玩家 → 攻击性 → 自然），-1 为 Num4。</summary>
     public static string Next(string? value, int delta)
     {
         int count = All.Length;

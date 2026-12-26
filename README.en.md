@@ -45,7 +45,7 @@ Press `F8` to capture a chosen screen region, let DeepSeek's vision model read a
 
 - **Screen translation `F8`**: drag to select text on a frozen full-screen screenshot, with multi-monitor and mixed-DPI support; each target game keeps its own region. Press again to hide the overlay.
 - **Input translation `F9`**: opens a box anchored to the region's top-left corner, translates in its own direction and copies the result to the clipboard; optionally types it into the game.
-- **Language presets (F9 only)**: Natural (default) / Pro player / Aggressive. Pick one in Settings or on the startup page; the F9 window shows the current style and lets you cycle with Numpad `←` / `→`. F8 screen translation never reads this preset and keeps its original tone rules.
+- **Language presets (F9 only)**: Natural (default) / Pro player / Aggressive. Pick one in Settings or on the startup page; the F9 window shows the current style and lets you cycle with the `Num4` and `Num6` keys on the numeric keypad. F8 screen translation never reads this preset and keeps its original tone rules.
 - **Overlay styling**: background, font, colors, border, corner radius and alignment are adjustable; extends downward by default, or sits on any of four sides and flips when space runs out.
 - **Languages & game profiles**: source language can be auto-detected, with Chinese / English / Korean / Japanese / Russian supported; each target game saves its own region and glossary, and switching games switches the whole profile.
 - **Hotkeys**: keyboard keys and mouse middle / side buttons, with modifiers and an optional select-region hotkey; a polling fallback kicks in when registration fails or a game swallows keys.
@@ -57,7 +57,7 @@ Press `F8` to capture a chosen screen region, let DeepSeek's vision model read a
 
 **Requirements**: Windows 10 2004 or later (x64) and a valid DeepSeek API key. The release is a self-contained single file, so no .NET runtime installation is needed and administrator rights are not required by default. Use **borderless windowed** or windowed mode for games; exclusive fullscreen may produce black screenshots or hide the overlay.
 
-1. Download the latest single-file build from [Releases](https://github.com/ab-Royo/GameTrans/releases), for example `GameTrans_v2.1.0.exe`, and launch it.
+1. Download the latest single-file build from [Releases](https://github.com/ab-Royo/GameTrans/releases), for example `GameTrans_v2.1.1.exe`, and launch it.
 2. On the startup page, click **Settings** to configure the app: under **Interface**, pick the language; under **Model API**, confirm the target API (it follows the UI language by default), enter your DeepSeek API key, click **Test connection**, then save; under **Translation**, choose the source and target languages and the target game (default **General**). To keep a separate capture region and glossary for a particular game, click **Edit…** next to Target game, add the game, then click **Save** in Settings.
 3. Click **Select region** on the startup page, drag over the in-game chat or subtitle area, and press `Enter` to confirm. The capture region belongs to the **current target game**; after switching games, select a region once for each game. You can also bind the optional **Select-region hotkey** under Settings → **Hotkeys & capture region** (unbound by default).
 4. Back in the game: press `F8` to translate the current screen and press it again to hide; press `F9`, type your text, and press `Enter` to copy the translation to the clipboard, then paste it into the game. If **Simulated input** is enabled in Settings, the translation is typed straight into the in-game chat box instead (open the chat input first; if the game runs elevated, restart GameTrans as administrator).
@@ -84,10 +84,10 @@ Shown above: Startup, in-game translation (a real overlay sample and the F9 inpu
 ### Input translation (default F9)
 
 - `F9` opens an input box anchored to the top-left corner of the region. Type your text and press `Enter`; the model translates it using the **Input translation** source / target languages, copies the translation to the clipboard and shows it in the box. The default direction is `Chinese → English`, independent of screen translation.
-- **Language preset**: choose **Natural (default)** / **Pro player** / **Aggressive** under Settings → Translation → **Language preset (F9)**, or from the **Input style** dropdown on the startup page; changes save immediately and stay in sync. The F9 window shows the current style at the top and lets you cycle with numpad `←` / `→` while it is open (the main arrow keys still move the caret). Switching after a result restores the source text so `Enter` retranslates in the new style.
+- **Language preset**: choose **Natural (default)** / **Pro player** / **Aggressive** under Settings → Translation → **Language preset (F9)**, or from the **Input style** dropdown on the startup page; changes save immediately and stay in sync. The F9 window shows the current style at the top and lets you cycle with the `Num4` and `Num6` keys on the numeric keypad while it is open (the main arrow keys still move the caret). Switching after a result restores the source text so `Enter` retranslates in the new style.
   - **Natural (default)**: keeps the original meaning and tone; swearing and jokes stay informal, with no formalizing or padding; normal game chat.
   - **Pro player**: professional, concise tactical wording; short calls first, keeping ability / gear / ping / weapon abbreviations and player slang; condenses only, never adds tactical advice or facts that were not in the source.
-  - **Aggressive**: a sharp, sarcastic, provocative rewrite rather than a literal translation, using natural profanity, wordplay and punchlines around gameplay, tactics and performance without toning it down. It stays faithful to the meaning, target of the jab and tactical facts, invents no facts or real-world violent threats, avoids identity-based discrimination and targets gameplay / performance only; it outputs the rewritten line only.
+  - **Aggressive**: a sharp, sarcastic, provocative rewrite rather than a literal translation, using natural profanity, wordplay and punchlines around gameplay, tactics and performance without toning it down. It stays faithful to the meaning, target of the jab and tactical facts, invents no facts or real-world violent threats, avoids identity-based discrimination and targets gameplay / performance only; it outputs the rewritten line only. (Makes everything sound sarcastic — do not use for normal conversation.)
   - These styles affect F9 only. F8 produces an identical prompt under every preset and keeps its original colloquial tone rules.
 - After a successful translation the window closes automatically: after 3 seconds when copying succeeded, or 5 seconds when the clipboard was busy. `Esc` closes it; `Enter` closes it immediately and retries the copy first if the clipboard was busy. Any other key cancels this auto-close timer so you can keep editing.
 - The box actively takes keyboard focus, and `Esc` / `Enter` work anywhere in the window. If another app is temporarily holding the clipboard, the status bar says "Clipboard busy; not copied" without blocking the window from closing.
@@ -173,10 +173,10 @@ dotnet build GameTrans.sln -c Release
 powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 ```
 
-The output lands in `dist/` as a file such as `GameTrans_v2.1.0.exe` (version taken from the project file), ready to distribute or upload to a GitHub Release. To run the self-test separately:
+The output lands in `dist/` as a file such as `GameTrans_v2.1.1.exe` (version taken from the project file), ready to distribute or upload to a GitHub Release. To run the self-test separately:
 
 ```powershell
-dist\GameTrans_v2.1.0.exe --selftest .\out
+dist\GameTrans_v2.1.1.exe --selftest .\out
 ```
 
 ## Command-line options

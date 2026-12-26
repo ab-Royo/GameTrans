@@ -613,8 +613,8 @@ public sealed class SettingsWindow : Window
         if (_inputStyleHint == null) return;
         var preset = InputStylePresets.Resolve(_s.Prompt.InputStyle);
         _inputStyleHint.Text = preset.Description + Loc.T(
-            "\n仅用于 F9 输入翻译，不影响 F8 画面翻译；F9 窗口内可用小键盘 ← / → 切换。",
-            "\nF9 input translation only; F8 screen translation is unchanged. Use Numpad ← / → inside the F9 window to switch.");
+            "\n仅用于 F9 输入翻译，不影响 F8 画面翻译；F9 窗口内可用数字键盘的 Num4 和 Num6 两个按键切换。",
+            "\nF9 input translation only; F8 screen translation is unchanged. Use the Num4 and Num6 keys on the numeric keypad inside the F9 window to switch.");
     }
 
     /// <summary>刷新 F9 语言预设下拉框与说明（设置页内的选择或外部 F9 窗口切换后调用）。</summary>

@@ -792,7 +792,9 @@ internal static class SelfTest
                 if (!settings.InputStyleDropValueForTest.Contains("自然", StringComparison.Ordinal))
                     throw new Exception("设置页语言预设下拉未显示自然: " + settings.InputStyleDropValueForTest);
                 if (!settings.InputStyleHintForTest.Contains("仅用于 F9 输入翻译", StringComparison.Ordinal) ||
-                    !settings.InputStyleHintForTest.Contains("不影响 F8 画面翻译", StringComparison.Ordinal))
+                    !settings.InputStyleHintForTest.Contains("不影响 F8 画面翻译", StringComparison.Ordinal) ||
+                    !settings.InputStyleHintForTest.Contains("数字键盘的 Num4 和 Num6", StringComparison.Ordinal) ||
+                    settings.InputStyleHintForTest.Contains("小键盘", StringComparison.Ordinal))
                     throw new Exception("设置页缺少 F9 专属 / 不影响 F8 说明: " + settings.InputStyleHintForTest);
 
                 settings.SelectInputStyleForTest(InputStylePresets.Aggressive);
@@ -802,6 +804,9 @@ internal static class SelfTest
                     throw new Exception("设置页下拉显示未更新: " + settings.InputStyleDropValueForTest);
                 if (!settings.InputStyleHintForTest.Contains("不涉及身份歧视", StringComparison.Ordinal))
                     throw new Exception("设置页未刷新攻击性预设说明: " + settings.InputStyleHintForTest);
+                if (!settings.InputStyleHintForTest.Contains("（会导致所有内容阴阳怪气，正常交流时勿使用）",
+                        StringComparison.Ordinal))
+                    throw new Exception("设置页选择攻击性时缺少使用提醒: " + settings.InputStyleHintForTest);
 
                 var live = new AppSettings();
                 live.Prompt.InputStyle = InputStylePresets.Pro;
@@ -823,8 +828,13 @@ internal static class SelfTest
                     throw new Exception("设置页英文语言预设文案异常");
                 settingsEn.SelectInputStyleForTest(InputStylePresets.Pro);
                 if (settingsEn.InputStyleDropValueForTest != InputStylePresets.ProPreset.DisplayName ||
-                    !settingsEn.InputStyleHintForTest.Contains("Professional, concise", StringComparison.Ordinal))
+                    !settingsEn.InputStyleHintForTest.Contains("Professional, concise", StringComparison.Ordinal) ||
+                    !settingsEn.InputStyleHintForTest.Contains("Num4 and Num6", StringComparison.Ordinal))
                     throw new Exception("设置页英文切换后说明未更新");
+                settingsEn.SelectInputStyleForTest(InputStylePresets.Aggressive);
+                if (!settingsEn.InputStyleHintForTest.Contains("do not use for normal conversation",
+                        StringComparison.OrdinalIgnoreCase))
+                    throw new Exception("设置页英文攻击性预设缺少使用提醒: " + settingsEn.InputStyleHintForTest);
                 settingsEn.Close();
                 Loc.SetLanguage(Loc.Chinese);
 
@@ -843,8 +853,9 @@ internal static class SelfTest
                     });
                 if (!startup.InputStyleDropValueForTest.Contains("自然", StringComparison.Ordinal))
                     throw new Exception("启动页默认语言预设未显示自然: " + startup.InputStyleDropValueForTest);
-                if (!startup.InputStyleHintForTest.Contains("小键盘", StringComparison.Ordinal))
-                    throw new Exception("启动页语言预设提示缺少小键盘说明: " + startup.InputStyleHintForTest);
+                if (!startup.InputStyleHintForTest.Contains("数字键盘的 Num4 和 Num6 两个按键", StringComparison.Ordinal) ||
+                    startup.InputStyleHintForTest.Contains("小键盘", StringComparison.Ordinal))
+                    throw new Exception("启动页语言预设提示缺少数字键盘 Num4 / Num6 说明: " + startup.InputStyleHintForTest);
                 startup.SelectInputStyleForTest(InputStylePresets.Pro);
                 if (chosen.Count != 1 || chosen[0] != InputStylePresets.Pro ||
                     startupSettings.Prompt.InputStyle != InputStylePresets.Pro)
@@ -857,38 +868,45 @@ internal static class SelfTest
                 if (startup.InputStyleForTest != InputStylePresets.Aggressive ||
                     startup.InputStyleDropValueForTest != InputStylePresets.AggressivePreset.DisplayName)
                     throw new Exception("启动页未同步外部语言预设切换");
+                if (!startup.InputStyleHintForTest.Contains("（会导致所有内容阴阳怪气，正常交流时勿使用）",
+                        StringComparison.Ordinal) ||
+                    !startup.InputStyleHintForTest.Contains("数字键盘的 Num4 和 Num6", StringComparison.Ordinal))
+                    throw new Exception("启动页选择攻击性时缺少使用提醒或切换说明: " + startup.InputStyleHintForTest);
                 startup.Close();
 
-                // F9 窗口：显示当前风格，小键盘 ←/→ 循环；主键盘方向键与带修饰键不拦截。
+                // F9 窗口：显示当前风格，数字键盘 Num4 / Num6 循环；主键盘方向键与带修饰键不拦截。
                 var inputSettings = new AppSettings();
                 inputSettings.Normalize();
                 var changed = new List<string>();
                 var input = new InputWindow(inputSettings, new DeepSeekClient(), "sk-demo",
                     new RegionPx(0, 0, 400, 200), null, code => changed.Add(code));
                 if (!input.StyleTextForTest.Contains("自然", StringComparison.Ordinal) ||
-                    !input.StyleTextForTest.Contains("小键盘", StringComparison.Ordinal))
+                    !input.StyleTextForTest.Contains("数字键盘的 Num4 和 Num6", StringComparison.Ordinal) ||
+                    input.StyleTextForTest.Contains("小键盘", StringComparison.Ordinal) ||
+                    input.StyleTextForTest.Contains("←", StringComparison.Ordinal) ||
+                    input.StyleTextForTest.Contains("→", StringComparison.Ordinal))
                     throw new Exception("F9 窗口未显示当前风格与切换提示: " + input.StyleTextForTest);
                 if (!input.TrySwitchStyleByKey(Key.NumPad6, ModifierKeys.None) ||
                     input.StyleValueForTest != InputStylePresets.Pro ||
                     !input.StyleTextForTest.Contains("职业玩家", StringComparison.Ordinal) ||
                     changed.LastOrDefault() != InputStylePresets.Pro)
-                    throw new Exception("F9 窗口小键盘右键未切到职业玩家");
+                    throw new Exception("F9 窗口数字键盘 Num6 未切到职业玩家");
                 if (!input.TrySwitchStyleByKey(Key.NumPad6, ModifierKeys.None) ||
                     input.StyleValueForTest != InputStylePresets.Aggressive)
-                    throw new Exception("F9 窗口小键盘右键未切到攻击性");
+                    throw new Exception("F9 窗口数字键盘 Num6 未切到攻击性");
                 if (!input.TrySwitchStyleByKey(Key.NumPad4, ModifierKeys.None) ||
                     input.StyleValueForTest != InputStylePresets.Pro)
-                    throw new Exception("F9 窗口小键盘左键未退回职业玩家");
+                    throw new Exception("F9 窗口数字键盘 Num4 未退回职业玩家");
                 if (input.TrySwitchStyleByKey(Key.Left, ModifierKeys.None) ||
                     input.TrySwitchStyleByKey(Key.Right, ModifierKeys.None))
                     throw new Exception("F9 窗口不应拦截主键盘方向键");
                 if (input.TrySwitchStyleByKey(Key.NumPad6, ModifierKeys.Control))
-                    throw new Exception("F9 窗口不应拦截带修饰键的小键盘按键");
+                    throw new Exception("F9 窗口不应拦截带修饰键的数字键盘按键");
 
                 // 已出结果时切换风格：还原原文，下一次 Enter 用新风格重新翻译。
                 input.SetResultForTest("菜就多练", "Get good.");
                 if (!input.TrySwitchStyleByKey(Key.NumPad6, ModifierKeys.None))
-                    throw new Exception("F9 窗口结果状态下小键盘切换失败");
+                    throw new Exception("F9 窗口结果状态下数字键盘切换失败");
                 if (input.StyleValueForTest != InputStylePresets.Aggressive ||
                     input.InputTextForTest != "菜就多练" || input.HasResultForTest)
                     throw new Exception("F9 窗口切换风格后未还原原文或结果状态未清除");
@@ -1339,6 +1357,12 @@ internal static class SelfTest
                     (InputStylePresets.AggressivePreset.DescriptionZh.Contains("荒诞", StringComparison.Ordinal) ||
                      InputStylePresets.AggressivePreset.DescriptionEn.Contains("absurd", StringComparison.OrdinalIgnoreCase)))
                     throw new Exception("攻击性预设的界面说明不应再包含荒诞比喻");
+                if (style == InputStylePresets.Aggressive &&
+                    (!InputStylePresets.AggressivePreset.DescriptionZh.Contains("（会导致所有内容阴阳怪气，正常交流时勿使用）",
+                         StringComparison.Ordinal) ||
+                     !InputStylePresets.AggressivePreset.DescriptionEn.Contains("do not use for normal conversation",
+                         StringComparison.OrdinalIgnoreCase)))
+                    throw new Exception("攻击性预设说明缺少使用提醒");
                 if (doc.Text.Contains("\r", StringComparison.Ordinal))
                     throw new Exception(style + " 提示词换行符未统一为 \\n");
                 if (doc.Fragments.Any(f => string.IsNullOrWhiteSpace(f.Content)))

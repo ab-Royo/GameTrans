@@ -271,8 +271,8 @@ public sealed class InputWindow : Window
     private void RefreshStyleText()
     {
         var preset = InputStylePresets.Resolve(_settings.Prompt.InputStyle);
-        _styleText.Text = Loc.F("语言风格：{0}　·　小键盘 ← / → 切换",
-            "Style: {0}  ·  Numpad ← / → to switch", preset.DisplayName);
+        _styleText.Text = Loc.F("语言风格：{0}　·　数字键盘的 Num4 和 Num6 两个按键切换",
+            "Style: {0}  ·  Numpad Num4 / Num6 to switch", preset.DisplayName);
     }
 
     /// <summary>让输入窗真正拿到前台键盘焦点；游戏持前台锁时短时重试（用户切走后立即停止）。</summary>
@@ -360,7 +360,7 @@ public sealed class InputWindow : Window
     }
 
     /// <summary>
-    /// 小键盘左 / 右方向键切换 F9 语言预设。只响应 NumPad4 / NumPad6，
+    /// 数字键盘的 Num4 / Num6 两个按键切换 F9 语言预设。只响应 NumPad4 / NumPad6，
     /// 不拦截主键盘方向键（保留输入框光标移动），带修饰键时也不处理。
     /// </summary>
     internal bool TrySwitchStyleByKey(Key key, ModifierKeys modifiers)

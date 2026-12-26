@@ -698,7 +698,7 @@ public sealed class TrayApp : IDisposable
     }
 
     /// <summary>
-    /// 切换 F9 输入翻译的语言预设并立即保存：来源可以是启动页下拉框或 F9 窗内的小键盘 ← / →。
+    /// 切换 F9 输入翻译的语言预设并立即保存：来源可以是启动页下拉框或 F9 窗内的数字键盘 Num4 / Num6。
     /// 同步设置页草稿、已打开的 F9 窗口与启动页显示；不影响 F8 画面翻译。
     /// </summary>
     private void SwitchInputStyle(string code)
