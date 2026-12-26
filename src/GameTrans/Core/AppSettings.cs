@@ -64,6 +64,7 @@ public sealed class AppSettings
         if (string.IsNullOrWhiteSpace(Prompt.InputTargetLanguage)) Prompt.InputTargetLanguage = Languages.English;
         if (string.IsNullOrWhiteSpace(Prompt.SourceLanguage)) Prompt.SourceLanguage = Languages.Auto;
         if (Prompt.OutputMode is not ("translated" or "bilingual" or "ocr")) Prompt.OutputMode = "translated";
+        Prompt.InputStyle = InputStylePresets.Normalize(Prompt.InputStyle);
 
         Overlay.BgColor = ColorUtil.NormalizeHex(Overlay.BgColor, "#0B0B0F");
         Overlay.TextColor = ColorUtil.NormalizeHex(Overlay.TextColor, "#FFFFFF");
@@ -137,6 +138,12 @@ public sealed class PromptOptions
 
     /// <summary>translated=仅译文；bilingual=原文+译文；ocr=仅识别。</summary>
     public string OutputMode { get; set; } = "translated";
+
+    /// <summary>
+    /// F9 输入翻译的语言预设：natural=自然（默认）；pro=职业玩家；aggressive=攻击性。
+    /// 只影响输入翻译，F8 画面翻译保持原有语气规则。
+    /// </summary>
+    public string InputStyle { get; set; } = InputStylePresets.Natural;
 
     /// <summary>附加指令，例如术语表、语气要求。</summary>
     public string ExtraInstruction { get; set; } = "";

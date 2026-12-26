@@ -32,8 +32,11 @@ public sealed class InputWindow : Window
 
     private readonly TextBox _input;
     private readonly TextBlock _status;
+    private readonly TextBlock _styleText;
     private readonly Button _sendBtn;
     private readonly Action<int>? _suspendHotkeys;
+    private readonly Action<string>? _onStyleChanged;
+    private string _lastSource = "";
     private bool _busy;
     private bool _hasResult;
     private bool _closing;
@@ -47,13 +50,14 @@ public sealed class InputWindow : Window
     /// 模拟键入前临时挂起热键（传入毫秒数）。由 TrayApp 注入；离屏演示等场景可为 null。
     /// </param>
     public InputWindow(AppSettings settings, DeepSeekClient client, string apiKey, RegionPx region,
-        Action<int>? suspendHotkeys = null)
+        Action<int>? suspendHotkeys = null, Action<string>? onStyleChanged = null)
     {
         _settings = settings;
         _client = client;
         _apiKey = apiKey;
         _region = region;
         _suspendHotkeys = suspendHotkeys;
+        _onStyleChanged = onStyleChanged;
 
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -97,6 +101,19 @@ public sealed class InputWindow : Window
             IsHitTestVisible = false,
             Margin = new Thickness(0, 0, 12, 0),
         };
+
+        _styleText = new TextBlock
+        {
+            FontFamily = Theme.Font,
+            FontSize = 12,
+            Foreground = Theme.Accent,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
+            IsHitTestVisible = false,
+            Margin = new Thickness(0, 0, 0, 6),
+        };
+        RefreshStyleText();
 
         _sendBtn = Theme.Btn(Loc.T("翻译", "Translate"), () => _ = TranslateAsync(), true);
         var closeBtn = Theme.Btn(Loc.T("关闭", "Close"), Close);
@@ -146,8 +163,9 @@ public sealed class InputWindow : Window
                         FontFamily = Theme.Font,
                         FontSize = 12,
                         Foreground = Theme.Sub,
-                        Margin = new Thickness(0, 0, 0, 6),
+                        Margin = new Thickness(0, 0, 0, 4),
                     },
+                    _styleText,
                     _input,
                     footer,
                 },
@@ -249,6 +267,14 @@ public sealed class InputWindow : Window
             "Enter to translate  ·  Esc to close  ·  {0}", _settings.Api.Model);
     }
 
+    /// <summary>刷新 F9 窗口顶部显示的语言风格标签。</summary>
+    private void RefreshStyleText()
+    {
+        var preset = InputStylePresets.Resolve(_settings.Prompt.InputStyle);
+        _styleText.Text = Loc.F("语言风格：{0}　·　小键盘 ← / → 切换",
+            "Style: {0}  ·  Numpad ← / → to switch", preset.DisplayName);
+    }
+
     /// <summary>让输入窗真正拿到前台键盘焦点；游戏持前台锁时短时重试（用户切走后立即停止）。</summary>
     private void BringToForegroundWithRetry()
     {
@@ -312,6 +338,12 @@ public sealed class InputWindow : Window
         // 任何按键都取消自动关闭（用户还在操作，别抢着关）
         if (e.Key != Key.Escape) _autoClose?.Stop();
 
+        if (TrySwitchStyleByKey(e.Key, Keyboard.Modifiers))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
@@ -325,6 +357,81 @@ public sealed class InputWindow : Window
         if (_busy || _closing) return;
         if (_hasResult) HandleResultEnter();
         else _ = TranslateAsync();
+    }
+
+    /// <summary>
+    /// 小键盘左 / 右方向键切换 F9 语言预设。只响应 NumPad4 / NumPad6，
+    /// 不拦截主键盘方向键（保留输入框光标移动），带修饰键时也不处理。
+    /// </summary>
+    internal bool TrySwitchStyleByKey(Key key, ModifierKeys modifiers)
+    {
+        if (modifiers != ModifierKeys.None) return false;
+        if (key == Key.NumPad4)
+        {
+            SwitchInputStyle(-1);
+            return true;
+        }
+
+        if (key == Key.NumPad6)
+        {
+            SwitchInputStyle(1);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void SwitchInputStyle(int delta)
+    {
+        if (_busy || _closing) return;
+        var next = InputStylePresets.Next(_settings.Prompt.InputStyle, delta);
+        _settings.Prompt.InputStyle = next;
+        var preset = InputStylePresets.Resolve(next);
+        RefreshStyleText();
+
+        if (_hasResult && _lastSource.Length > 0)
+        {
+            // 已经翻译出结果时切换风格：还原原文，按 Enter 即可用新风格重新翻译。
+            _input.Text = _lastSource;
+            _input.CaretIndex = _lastSource.Length;
+            _hasResult = false;
+            _status.Foreground = Theme.Sub;
+            _status.Text = Loc.F("已切换语言风格：{0}，按 Enter 重新翻译",
+                "Style switched to {0}; press Enter to translate again", preset.DisplayName);
+        }
+        else
+        {
+            SetHintStatus();
+        }
+
+        _onStyleChanged?.Invoke(next);
+    }
+
+    /// <summary>启动页 / 设置页切换语言预设后，同步 F9 窗口内的显示与下次请求使用的风格。</summary>
+    internal void SyncInputStyleFrom(AppSettings live)
+    {
+        _settings.Prompt.InputStyle = InputStylePresets.Normalize(live.Prompt.InputStyle);
+        RefreshStyleText();
+    }
+
+    /// <summary>自检钩子：窗口顶部风格标签文本。</summary>
+    internal string StyleTextForTest => _styleText.Text;
+
+    /// <summary>自检钩子：当前语言预设代码。</summary>
+    internal string StyleValueForTest => _settings.Prompt.InputStyle;
+
+    /// <summary>自检钩子：当前输入框文本。</summary>
+    internal string InputTextForTest => _input.Text;
+
+    /// <summary>自检钩子：当前是否展示翻译结果。</summary>
+    internal bool HasResultForTest => _hasResult;
+
+    /// <summary>自检钩子：放入一组原文 / 译文，验证切换风格后是否还原原文。</summary>
+    internal void SetResultForTest(string source, string result)
+    {
+        _lastSource = source;
+        _input.Text = result;
+        _hasResult = true;
     }
 
     private void HandleResultEnter()
@@ -366,6 +473,7 @@ public sealed class InputWindow : Window
         }
 
         _busy = true;
+        _lastSource = text;
         _sendBtn.IsEnabled = false;
         _input.IsReadOnly = true;
         _status.Foreground = Theme.Sub;

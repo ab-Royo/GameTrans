@@ -34,6 +34,8 @@ public sealed class SettingsWindow : Window
     private FoldPanel? _apiAdvanced;
     private FoldPanel? _promptAdvanced;
     private DropDown? _screenshotDetailDrop;
+    private DropDown? _inputStyleDrop;
+    private TextBlock? _inputStyleHint;
 
     private bool _siteTouched;
     private bool _saved;
@@ -406,6 +408,19 @@ public sealed class SettingsWindow : Window
         var inDst = LanguageDrop(_s.Prompt.InputTargetLanguage, allowAuto: false,
             v => _s.Prompt.InputTargetLanguage = v, 150);
 
+        var styleValues = InputStylePresets.All.Select(p => p.Code).ToArray();
+        var styleLabels = InputStylePresets.All.Select(p => p.DisplayName).ToArray();
+        var styleDrop = MappedDrop(styleValues, styleLabels, _s.Prompt.InputStyle, v =>
+        {
+            _s.Prompt.InputStyle = v;
+            RefreshInputStyleHint();
+        }, 230);
+        _inputStyleDrop = styleDrop;
+        var styleHint = Theme.L("", 12, Theme.Sub);
+        styleHint.TextWrapping = TextWrapping.Wrap;
+        _inputStyleHint = styleHint;
+        RefreshInputStyleHint();
+
         var screenLabel = Loc.F("截图翻译 {0}", "Screen {0}", _s.Hotkeys.TranslateText);
         var inputLabel = Loc.F("输入翻译 {0}", "Input {0}", _s.Hotkeys.InputText);
         var sourceLabel = Theme.L(Loc.T("源语言", "Source"), 12, Theme.Sub);
@@ -477,6 +492,8 @@ public sealed class SettingsWindow : Window
             Theme.Field(screenLabel, Theme.Row(8, sourceLabel, src, Theme.L("→", 13, Theme.Sub), targetLabel, dst), LabelW),
             Theme.Field(inputLabel, Theme.Row(8, Theme.L(Loc.T("源语言", "Source"), 12, Theme.Sub), inSrc,
                 Theme.L("→", 13, Theme.Sub), Theme.L(Loc.T("目标语言", "Target"), 12, Theme.Sub), inDst), LabelW),
+            Theme.Field(Loc.T("语言预设（F9）", "Language preset (F9)"), styleDrop, LabelW),
+            styleHint,
             simulate,
             simulateHint,
             simulateWarning,
@@ -588,6 +605,55 @@ public sealed class SettingsWindow : Window
             int i = Array.IndexOf(labels, v);
             if (i >= 0) onChange(values[i]);
         }, width);
+    }
+
+    /// <summary>刷新 F9 语言预设的说明；只改说明，不改配置。</summary>
+    private void RefreshInputStyleHint()
+    {
+        if (_inputStyleHint == null) return;
+        var preset = InputStylePresets.Resolve(_s.Prompt.InputStyle);
+        _inputStyleHint.Text = preset.Description + Loc.T(
+            "\n仅用于 F9 输入翻译，不影响 F8 画面翻译；F9 窗口内可用小键盘 ← / → 切换。",
+            "\nF9 input translation only; F8 screen translation is unchanged. Use Numpad ← / → inside the F9 window to switch.");
+    }
+
+    /// <summary>刷新 F9 语言预设下拉框与说明（设置页内的选择或外部 F9 窗口切换后调用）。</summary>
+    private void RefreshInputStyleControls()
+    {
+        if (_inputStyleDrop != null)
+        {
+            var labels = InputStylePresets.All.Select(p => p.DisplayName).ToArray();
+            _inputStyleDrop.SetItems(labels, InputStylePresets.Resolve(_s.Prompt.InputStyle).DisplayName);
+        }
+
+        RefreshInputStyleHint();
+    }
+
+    /// <summary>启动页或 F9 窗口切换语言预设后，同步设置页草稿与下拉显示，避免保存时覆盖掉。</summary>
+    internal void SyncInputStyleFrom(AppSettings live)
+    {
+        _s.Prompt.InputStyle = InputStylePresets.Normalize(live.Prompt.InputStyle);
+        RefreshInputStyleControls();
+    }
+
+    /// <summary>自检钩子：当前草稿中的语言预设代码。</summary>
+    internal string InputStyleValueForTest => _s.Prompt.InputStyle;
+
+    /// <summary>自检钩子：语言预设下拉框当前显示的文本。</summary>
+    internal string InputStyleDropValueForTest => _inputStyleDrop?.Value ?? "";
+
+    /// <summary>自检钩子：语言预设说明文本。</summary>
+    internal string InputStyleHintForTest => _inputStyleHint?.Text ?? "";
+
+    /// <summary>自检钩子：通过真实下拉选项点击切换语言预设。</summary>
+    internal void SelectInputStyleForTest(string code)
+    {
+        var drop = _inputStyleDrop ?? throw new InvalidOperationException("语言预设下拉框尚未创建");
+        int index = InputStylePresets.IndexOf(code);
+        var buttons = drop.ItemButtonsForTest;
+        if (index < 0 || index >= buttons.Count)
+            throw new InvalidOperationException("找不到语言预设选项: " + code);
+        buttons[index].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
 
     // ---------------- 叠加层 ----------------

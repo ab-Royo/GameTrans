@@ -13,6 +13,7 @@ public sealed class StartupWindow : Window
     private readonly Action _onOpenGlossary;
     private readonly Action _onOpenSettings;
     private readonly Action<string> _onSwitchGame;
+    private readonly Action<string>? _onSwitchInputStyle;
     private readonly Action _onCheckUpdates;
     private readonly Action<bool> _onShowOnStartupChanged;
 
@@ -29,6 +30,8 @@ public sealed class StartupWindow : Window
     private readonly TextBlock _updateCheckLink;
     private readonly StackPanel _updateLinks;
     private readonly DropDown _gameDrop;
+    private readonly DropDown _inputStyleDrop;
+    private readonly TextBlock _inputStyleHint;
     private readonly CheckBox _showOnStartup;
     private readonly Border _adminWarning;
     private NetworkProbe? _network;
@@ -37,10 +40,11 @@ public sealed class StartupWindow : Window
 
     public StartupWindow(AppSettings s, Action<string> onSwitchGame, Action onCheckUpdates,
         Action onPickRegion, Action onOpenGlossary, Action onOpenSettings,
-        Action<bool> onShowOnStartupChanged)
+        Action<bool> onShowOnStartupChanged, Action<string>? onSwitchInputStyle = null)
     {
         _s = s;
         _onSwitchGame = onSwitchGame;
+        _onSwitchInputStyle = onSwitchInputStyle;
         _onCheckUpdates = onCheckUpdates;
         _onPickRegion = onPickRegion;
         _onOpenGlossary = onOpenGlossary;
@@ -68,6 +72,18 @@ public sealed class StartupWindow : Window
         }, 220);
         _gameHint = Theme.L(Loc.T("识别区域与术语表随游戏切换", "Capture region and glossary follow the game"), 12, Theme.Sub);
         _gameHint.Margin = new Thickness(0, 2, 0, 0);
+
+        var styleLabels = InputStylePresets.All.Select(p => p.DisplayName).ToArray();
+        _inputStyleDrop = new DropDown(styleLabels, InputStylePresets.Resolve(s.Prompt.InputStyle).DisplayName, v =>
+        {
+            int index = Array.IndexOf(styleLabels, v);
+            if (index < 0 || index >= InputStylePresets.All.Length) return;
+            _onSwitchInputStyle?.Invoke(InputStylePresets.All[index].Code);
+        }, 190);
+        _inputStyleHint = Theme.L(Loc.T(
+            "仅用于 F9 输入翻译；打开 F9 后可用小键盘 ← / → 切换。",
+            "F9 input translation only; press Numpad ← / → inside F9 to switch."), 12, Theme.Sub);
+        _inputStyleHint.Margin = new Thickness(0, 2, 0, 0);
 
         _updateValue = Theme.L("", 13, Theme.Text, true);
         _updateHint = Theme.L("", 12, Theme.Sub);
@@ -137,6 +153,9 @@ public sealed class StartupWindow : Window
         var statusCard = Theme.Card(Loc.T("运行状态", "Status"),
             StatusRow(Loc.T("目标游戏", "Target game"), _gameDrop),
             _gameHint,
+            new Border { Height = 8 },
+            StatusRow(Loc.T("语言预设", "Input style"), _inputStyleDrop),
+            _inputStyleHint,
             new Border { Height = 8 },
             StatusRow(Loc.T("模型接口", "Model API"), _apiValue),
             _apiHint,
@@ -281,6 +300,8 @@ public sealed class StartupWindow : Window
 
         _gameLabels = s.Games.List.Select(g => g.DisplayName).ToArray();
         _gameDrop.SetItems(_gameLabels, s.Games.CurrentProfile.DisplayName);
+        _inputStyleDrop.SetItems(InputStylePresets.All.Select(p => p.DisplayName).ToArray(),
+            InputStylePresets.Resolve(s.Prompt.InputStyle).DisplayName);
 
         bool hasKey = !string.IsNullOrEmpty(s.Api.ApiKeyProtected);
         var site = ApiSites.Resolve(s.Api.Site);
@@ -455,6 +476,25 @@ public sealed class StartupWindow : Window
 
     /// <summary>自检用：更新入口链接是否可见。</summary>
     internal Visibility UpdateLinksVisibilityForTest => _updateLinks.Visibility;
+
+    /// <summary>自检用：当前语言预设代码。</summary>
+    internal string InputStyleForTest => _s.Prompt.InputStyle;
+
+    /// <summary>自检用：语言预设下拉框当前显示文本。</summary>
+    internal string InputStyleDropValueForTest => _inputStyleDrop.Value;
+
+    /// <summary>自检用：语言预设提示文本。</summary>
+    internal string InputStyleHintForTest => _inputStyleHint.Text;
+
+    /// <summary>自检用：通过真实下拉选项点击切换语言预设。</summary>
+    internal void SelectInputStyleForTest(string code)
+    {
+        int index = InputStylePresets.IndexOf(code);
+        var buttons = _inputStyleDrop.ItemButtonsForTest;
+        if (index < 0 || index >= buttons.Count)
+            throw new InvalidOperationException("找不到语言预设选项: " + code);
+        buttons[index].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
 
     public void ShowAgain()
     {

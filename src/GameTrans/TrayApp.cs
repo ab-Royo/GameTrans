@@ -618,7 +618,7 @@ public sealed class TrayApp : IDisposable
         var region = new RegionPx(_settings.Region.Left, _settings.Region.Top,
             _settings.Region.Right, _settings.Region.Bottom);
 
-        var w = new InputWindow(_settings, _client, ApiKey, region, _hotkeys.SuspendFor);
+        var w = new InputWindow(_settings, _client, ApiKey, region, _hotkeys.SuspendFor, SwitchInputStyle);
         _inputWindow = w;
         w.Closed += (_, _) =>
         {
@@ -655,7 +655,8 @@ public sealed class TrayApp : IDisposable
             {
                 _settings.Behavior.ShowStartupWindow = v;
                 SettingsStore.Save(_settings);
-            });
+            },
+            onSwitchInputStyle: SwitchInputStyle);
         _startup.Closed += (_, _) => _startup = null;
         _startup.Show();
         _startup.Activate();
@@ -696,6 +697,21 @@ public sealed class TrayApp : IDisposable
             _settings.Games.CurrentProfile.DisplayName), false);
     }
 
+    /// <summary>
+    /// 切换 F9 输入翻译的语言预设并立即保存：来源可以是启动页下拉框或 F9 窗内的小键盘 ← / →。
+    /// 同步设置页草稿、已打开的 F9 窗口与启动页显示；不影响 F8 画面翻译。
+    /// </summary>
+    private void SwitchInputStyle(string code)
+    {
+        var normalized = InputStylePresets.Normalize(code);
+        _settings.Prompt.InputStyle = normalized;
+        SettingsStore.Save(_settings);
+        _settingsWindow?.SyncInputStyleFrom(_settings);
+        _inputWindow?.SyncInputStyleFrom(_settings);
+        _startup?.Refresh(_settings);
+        Log.Info("切换 F9 语言预设: " + InputStylePresets.Resolve(normalized).DisplayName);
+    }
+
     private void OpenGlossary()
     {
         Window? owner = _startup is { IsVisible: true } startup
@@ -723,6 +739,7 @@ public sealed class TrayApp : IDisposable
             var languageChanged = !string.Equals(updated.Ui.Language, _settings.Ui.Language,
                 StringComparison.Ordinal);
             _settings = updated;
+            _inputWindow?.SyncInputStyleFrom(_settings);
             ApplyHotkeys(notify: true);
             if (languageChanged) ApplyLanguage();
             else
