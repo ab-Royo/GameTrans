@@ -9,35 +9,81 @@ namespace GameTrans.UI;
 
 internal static class Theme
 {
-    public static readonly Color BgColor = (Color)ColorConverter.ConvertFromString("#15161A")!;
-    public static readonly Color CardColor = (Color)ColorConverter.ConvertFromString("#22242B")!;
-    public static readonly Color AccentColor = (Color)ColorConverter.ConvertFromString("#7C6BFF")!;
-    public static readonly Color TextColor = (Color)ColorConverter.ConvertFromString("#ECEDF0")!;
-    public static readonly Color SubColor = (Color)ColorConverter.ConvertFromString("#9AA0A6")!;
-
-    public static readonly Brush Bg = new SolidColorBrush(BgColor);
-    public static readonly Brush CardBg = new SolidColorBrush(CardColor);
-    public static readonly Brush Accent = new SolidColorBrush(AccentColor);
-    public static readonly Brush Text = new SolidColorBrush(TextColor);
-    public static readonly Brush Sub = new SolidColorBrush(SubColor);
-    public static readonly Brush Line = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#32353D")!);
+    public static bool IsLight { get; private set; }
+    public static Color BgColor { get; private set; }
+    public static Color CardColor { get; private set; }
+    public static Color AccentColor { get; private set; }
+    public static Color TextColor { get; private set; }
+    public static Color SubColor { get; private set; }
+    public static Brush Bg { get; private set; } = Brushes.Black;
+    public static Brush CardBg { get; private set; } = Brushes.Black;
+    public static Brush Accent { get; private set; } = Brushes.Black;
+    public static Brush Text { get; private set; } = Brushes.Black;
+    public static Brush Sub { get; private set; } = Brushes.Black;
+    public static Brush Line { get; private set; } = Brushes.Black;
+    public static Brush InputBg { get; private set; } = Brushes.Black;
+    public static Brush PanelBg { get; private set; } = Brushes.Black;
+    public static Brush WindowBg { get; private set; } = Brushes.Black;
 
     public static readonly FontFamily Font = new("Microsoft YaHei UI, Segoe UI, Microsoft YaHei");
     public static readonly FontFamily Mono = new("Cascadia Mono, Consolas, Courier New");
-    public static readonly Style ScrollBarStyle = BuildScrollBarStyle();
-    public static readonly Style PrimaryButtonStyle = BuildButtonStyle(true);
-    public static readonly Style SecondaryButtonStyle = BuildButtonStyle(false);
-    public static readonly Style GhostButtonStyle = BuildGhostButtonStyle();
+    public static Style ScrollBarStyle { get; private set; } = new();
+    public static Style PrimaryButtonStyle { get; private set; } = new();
+    public static Style SecondaryButtonStyle { get; private set; } = new();
+    public static Style GhostButtonStyle { get; private set; } = new();
+    public static Style PillPrimaryStyle { get; private set; } = new();
+    public static Style PillSecondaryStyle { get; private set; } = new();
 
-    static Theme()
+    static Theme() => ApplyMode(false);
+
+    private static Color C(string hex) => (Color)ColorConverter.ConvertFromString(hex)!;
+    private static Brush B(string hex) { var b = new SolidColorBrush(C(hex)); b.Freeze(); return b; }
+
+    /// <summary>白天/黑夜切换：紫色强调不变，只换底色/卡片/文字。已建控件需重建窗口才刷新。</summary>
+    public static void ApplyMode(bool light)
     {
-        Bg.Freeze();
-        CardBg.Freeze();
-        Accent.Freeze();
-        Text.Freeze();
-        Sub.Freeze();
-        Line.Freeze();
+        IsLight = light;
+        BgColor = C(light ? "#F4F4F8" : "#15161A");
+        CardColor = C(light ? "#FFFFFF" : "#22242B");
+        AccentColor = C(light ? "#6C5CE7" : "#7C6BFF");
+        TextColor = C(light ? "#1E2030" : "#ECEDF0");
+        SubColor = C(light ? "#6B7085" : "#9AA0A6");
+        Bg = B(light ? "#F4F4F8" : "#15161A");
+        CardBg = B(light ? "#FFFFFF" : "#22242B");
+        Accent = B(light ? "#6C5CE7" : "#7C6BFF");
+        Text = B(light ? "#1E2030" : "#ECEDF0");
+        Sub = B(light ? "#6B7085" : "#9AA0A6");
+        Line = B(light ? "#E2E3EE" : "#32353D");
+        InputBg = B(light ? "#F7F7FC" : "#1B1D23");
+        PanelBg = B(light ? "#EDEDF5" : "#1A1C22");
+        WindowBg = B(light ? "#F4F4F8" : "#15161A");
+        ScrollBarStyle = BuildScrollBarStyle();
+        PrimaryButtonStyle = BuildButtonStyle(true);
+        SecondaryButtonStyle = BuildButtonStyle(false);
+        GhostButtonStyle = BuildGhostButtonStyle();
+        PillPrimaryStyle = BuildButtonStyle(true, 16);
+        PillSecondaryStyle = BuildButtonStyle(false, 16);
     }
+
+    /// <summary>胶囊按钮（引擎 / 外观二选一）：选中紫色，未选浅色底。</summary>
+    public static Button Pill(string text, bool selected, Action click)
+    {
+        var b = new Button
+        {
+            Content = text,
+            Style = selected ? PillPrimaryStyle : PillSecondaryStyle,
+            FontFamily = Font,
+            FontSize = 13,
+            Padding = new Thickness(16, 7, 16, 7),
+            Cursor = Cursors.Hand,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    public static void RefreshPill(Button b, bool selected) =>
+        b.Style = selected ? PillPrimaryStyle : PillSecondaryStyle;
 
     public static Color ParseColor(string? hex, Color fallback)
     {
@@ -82,7 +128,7 @@ internal static class Theme
             Text = text,
             FontFamily = Font,
             FontSize = 13,
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1B1D23")!),
+            Background = InputBg,
             Foreground = Text,
             CaretBrush = Text,
             BorderBrush = Line,
@@ -187,7 +233,7 @@ internal static class Theme
             FontFamily = Font,
             FontSize = 13,
             MinWidth = 160,
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1B1D23")!),
+            Background = InputBg,
             Foreground = Text,
         };
         foreach (var it in items) cb.Items.Add(it);
@@ -229,7 +275,7 @@ internal static class Theme
         var inner = new StackPanel { Orientation = Orientation.Vertical };
         if (!string.IsNullOrEmpty(title))
         {
-            inner.Children.Add(L(title, 14, Text, true));
+            inner.Children.Add(L(title, 15, Text, true));
             inner.Children.Add(new Border { Height = 1, Background = Line, Margin = new Thickness(0, 8, 0, 10) });
         }
 
@@ -238,10 +284,10 @@ internal static class Theme
         return new Border
         {
             Background = CardBg,
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(14),
             BorderBrush = Line,
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(14, 12, 14, 14),
+            Padding = new Thickness(16, 14, 16, 16),
             Child = inner,
         };
     }
@@ -266,35 +312,35 @@ internal static class Theme
     /// 标准按钮的深色主题样式：主按钮 / 次按钮分别配色，悬停和按下都保持文字为亮色，
     /// 不再让 WPF 默认模板接管（默认浅色高亮 + 白字会导致看不清）。
     /// </summary>
-    private static Style BuildButtonStyle(bool primary)
+    private static Style BuildButtonStyle(bool primary, double cornerRadius = 6)
     {
-        var bg = primary ? Color.FromRgb(0x7C, 0x6B, 0xFF) : Color.FromRgb(0x2C, 0x2F, 0x37);
-        var border = primary ? Color.FromRgb(0x7C, 0x6B, 0xFF) : Color.FromRgb(0x32, 0x35, 0x3D);
-        var hoverBg = primary ? Color.FromRgb(0x6F, 0x5F, 0xF5) : Color.FromRgb(0x38, 0x3C, 0x4B);
-        var hoverBorder = primary ? Color.FromRgb(0xA7, 0x9B, 0xFF) : Color.FromRgb(0x7C, 0x6B, 0xFF);
-        var pressedBg = primary ? Color.FromRgb(0x65, 0x55, 0xE8) : Color.FromRgb(0x45, 0x4A, 0x5D);
-        var pressedBorder = primary ? Color.FromRgb(0xA7, 0x9B, 0xFF) : Color.FromRgb(0x7C, 0x6B, 0xFF);
+        var bg = primary ? AccentColor : C(IsLight ? "#ECECF5" : "#2C2F37");
+        var border = primary ? AccentColor : C(IsLight ? "#E2E3EE" : "#32353D");
+        var hoverBg = primary ? C("#6F5FF5") : C(IsLight ? "#E0E0F2" : "#383C4B");
+        var hoverBorder = primary ? C("#A79BFF") : AccentColor;
+        var pressedBg = primary ? C("#6555E8") : C(IsLight ? "#D2D2EC" : "#454A5D");
+        var pressedBorder = primary ? C("#A79BFF") : AccentColor;
 
         var style = new Style(typeof(Button));
         style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(bg)));
-        style.Setters.Add(new Setter(Control.ForegroundProperty, Text));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, primary ? Brushes.White : Text));
         style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(border)));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(14, 7, 14, 7)));
         style.Setters.Add(new Setter(Control.FontFamilyProperty, Font));
         style.Setters.Add(new Setter(Control.FontSizeProperty, 13.0));
-        style.Setters.Add(new Setter(Control.TemplateProperty, BuildButtonTemplate(6)));
+        style.Setters.Add(new Setter(Control.TemplateProperty, BuildButtonTemplate(cornerRadius)));
 
         var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
         hover.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(hoverBg)));
         hover.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(hoverBorder)));
-        hover.Setters.Add(new Setter(Control.ForegroundProperty, Text));
+        hover.Setters.Add(new Setter(Control.ForegroundProperty, primary ? Brushes.White : Text));
         style.Triggers.Add(hover);
 
         var pressed = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
         pressed.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(pressedBg)));
         pressed.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(pressedBorder)));
-        pressed.Setters.Add(new Setter(Control.ForegroundProperty, Text));
+        pressed.Setters.Add(new Setter(Control.ForegroundProperty, primary ? Brushes.White : Text));
         style.Triggers.Add(pressed);
 
         var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
@@ -316,14 +362,14 @@ internal static class Theme
         style.Setters.Add(new Setter(Control.TemplateProperty, BuildButtonTemplate(6)));
 
         var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Color.FromRgb(0x2E, 0x32, 0x40))));
-        hover.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(0x7C, 0x6B, 0xFF))));
+        hover.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(C(IsLight ? "#E6E6F5" : "#2E3240"))));
+        hover.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(AccentColor)));
         hover.Setters.Add(new Setter(Control.ForegroundProperty, Text));
         style.Triggers.Add(hover);
 
         var pressed = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
-        pressed.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Color.FromRgb(0x35, 0x39, 0x52))));
-        pressed.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(0x7C, 0x6B, 0xFF))));
+        pressed.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(C(IsLight ? "#D8D8F0" : "#353952"))));
+        pressed.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(AccentColor)));
         pressed.Setters.Add(new Setter(Control.ForegroundProperty, Text));
         style.Triggers.Add(pressed);
         return style;
@@ -354,12 +400,14 @@ internal static class Theme
     /// <summary>设置页滚动条：深色细轨 + 圆角滑块，悬停 / 拖动时使用主题高亮色，去掉系统默认箭头按钮。</summary>
     private static Style BuildScrollBarStyle()
     {
-        const string xaml = """
+        var track = IsLight ? "#DDDDEA" : "#282B34";
+        var thumb = IsLight ? "#B9B9D6" : "#464B5E";
+        string xaml = $$"""
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <ControlTemplate x:Key="VerticalScrollBarTemplate" TargetType="{x:Type ScrollBar}">
     <Grid Background="Transparent">
-      <Border Width="4" Margin="0,4,0,4" Background="#282B34" CornerRadius="2" HorizontalAlignment="Center"/>
+      <Border Width="4" Margin="0,4,0,4" Background="{{track}}" CornerRadius="2" HorizontalAlignment="Center"/>
       <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
         <Track.DecreaseRepeatButton>
           <RepeatButton Command="{x:Static ScrollBar.PageUpCommand}" Focusable="False">
@@ -383,7 +431,7 @@ internal static class Theme
           <Thumb MinHeight="30">
             <Thumb.Template>
               <ControlTemplate TargetType="{x:Type Thumb}">
-                <Border x:Name="ThumbBody" Margin="2,0,2,0" Background="#464B5E" CornerRadius="3"/>
+                <Border x:Name="ThumbBody" Margin="2,0,2,0" Background="{{thumb}}" CornerRadius="3"/>
                 <ControlTemplate.Triggers>
                   <Trigger Property="IsMouseOver" Value="True">
                     <Setter TargetName="ThumbBody" Property="Background" Value="#7C6BFF"/>
@@ -401,7 +449,7 @@ internal static class Theme
   </ControlTemplate>
   <ControlTemplate x:Key="HorizontalScrollBarTemplate" TargetType="{x:Type ScrollBar}">
     <Grid Background="Transparent">
-      <Border Height="4" Margin="4,0,4,0" Background="#282B34" CornerRadius="2" VerticalAlignment="Center"/>
+      <Border Height="4" Margin="4,0,4,0" Background="{{track}}" CornerRadius="2" VerticalAlignment="Center"/>
       <Track x:Name="PART_Track" Orientation="Horizontal" IsDirectionReversed="False">
         <Track.DecreaseRepeatButton>
           <RepeatButton Command="{x:Static ScrollBar.PageLeftCommand}" Focusable="False">
@@ -425,7 +473,7 @@ internal static class Theme
           <Thumb MinWidth="30">
             <Thumb.Template>
               <ControlTemplate TargetType="{x:Type Thumb}">
-                <Border x:Name="ThumbBody" Margin="0,2,0,2" Background="#464B5E" CornerRadius="3"/>
+                <Border x:Name="ThumbBody" Margin="0,2,0,2" Background="{{thumb}}" CornerRadius="3"/>
                 <ControlTemplate.Triggers>
                   <Trigger Property="IsMouseOver" Value="True">
                     <Setter TargetName="ThumbBody" Property="Background" Value="#7C6BFF"/>

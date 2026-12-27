@@ -77,7 +77,7 @@ public sealed class InputWindow : Window
         {
             FontFamily = Theme.Font,
             FontSize = 16,
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1B1D23")!),
+            Background = Theme.InputBg,
             Foreground = Theme.Text,
             CaretBrush = Theme.Text,
             BorderBrush = Theme.Line,

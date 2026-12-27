@@ -42,6 +42,21 @@ internal static class SelfTest
             }
         }
 
+
+        Step("白天/黑夜主题归一化与切换", () =>
+        {
+            var s = new AppSettings();
+            if (s.Ui.Theme != "dark" || s.Ui.IsLight) throw new Exception("默认应为黑夜模式");
+            s.Ui.Theme = "LIGHT"; s.Normalize();
+            if (s.Ui.Theme != "light" || !s.Ui.IsLight) throw new Exception("light 未归一化");
+            s.Ui.Theme = "blue"; s.Normalize();
+            if (s.Ui.Theme != "dark") throw new Exception("非法主题应回落 dark");
+            Theme.ApplyMode(true);
+            if (!Theme.IsLight) throw new Exception("ApplyMode(true) 未生效");
+            Theme.ApplyMode(false);
+            if (Theme.IsLight) throw new Exception("ApplyMode(false) 未生效");
+        });
+
         Step("配置默认值与夹紧", () =>
         {
             var s = new AppSettings();
@@ -771,6 +786,45 @@ internal static class SelfTest
                 if (!w.PromptAdvancedExpandedForTest) throw new Exception("翻译行为“高级”未能展开");
                 w.TogglePromptAdvancedForTest();
                 if (w.PromptAdvancedExpandedForTest) throw new Exception("翻译行为“高级”未能收起");
+                w.Close();
+            }
+            finally
+            {
+                Loc.SetLanguage(Loc.Chinese);
+            }
+        });
+
+        Step("设置页模板不覆盖已保存接口", () =>
+        {
+            try
+            {
+                Loc.SetLanguage(Loc.Chinese);
+                var s = new AppSettings();
+                var zhipu = CustomAiTemplates.CreateProfile(
+                    CustomAiTemplates.All.First(tpl => tpl.Name == "智谱"));
+                s.Api.CustomApis.Add(zhipu);
+                s.Api.CustomApiId = zhipu.Id;
+                s.Normalize();
+                ApiOptions? persisted = null;
+                var w = new SettingsWindow(s, _ => { }, null, api => persisted = api);
+                // 粘贴 Key 后新增接口：智谱和它的 Key 必须立即落盘存在，不因新增而消失。
+                w.SetCustomKeyForTest("test-key-not-real");
+                w.ApplyCustomTemplateForTest("Gemini");
+                if (persisted == null || persisted.CustomApis.Count != 2 ||
+                    persisted.CustomApis[0].Name != "智谱" ||
+                    string.IsNullOrEmpty(persisted.CustomApis[0].ApiKeyProtected))
+                    throw new Exception("新增接口后已保存接口或其 Key 消失");
+                var profiles = w.CustomProfilesForTest;
+                if (profiles.Length != 2 || !profiles[0].StartsWith("智谱|", StringComparison.Ordinal) ||
+                    !profiles[1].StartsWith("Gemini|", StringComparison.Ordinal))
+                    throw new Exception("套模板覆盖了已保存接口: " + string.Join(",", profiles));
+                // 再套一次智谱模板应切换到已有接口，不新增、不覆盖。
+                w.ApplyCustomTemplateForTest("智谱");
+                if (w.CustomProfilesForTest.Length != 2)
+                    throw new Exception("重复套模板新增了重复接口");
+                if (persisted == null || persisted.CustomApis.Count != 2 ||
+                    string.IsNullOrEmpty(persisted.CustomApis[0].ApiKeyProtected))
+                    throw new Exception("切换接口后已保存接口或其 Key 消失");
                 w.Close();
             }
             finally

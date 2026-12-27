@@ -539,8 +539,14 @@ public sealed class TrayApp : IDisposable
     {
         if (IsDuplicatePress(ref _lastEngineFireTick)) return;
 
+        // 自定义档只在当前选中的接口真正可用（地址/模型齐全且有 Key，本地接口可无 Key）时
+        // 才进入循环，避免 F10 切到一个空 Key 的接口上按 F8 才报错。
+        var currentCustom = _settings.Api.CurrentCustomApi;
+        bool customUsable = currentCustom is { IsConfigured: true } &&
+                            (currentCustom.IsLocal ||
+                             !string.IsNullOrWhiteSpace(SettingsStore.ReadCustomApiKey(currentCustom)));
         _settings.Api.Provider = TranslationProviders.Next(_settings.Api.Provider,
-            hasCustom: _settings.Api.CustomApis.Count > 0);
+            hasCustom: customUsable);
         SettingsStore.Save(_settings);
         _settingsWindow?.SyncProviderFrom(_settings);
         _inputWindow?.SyncProviderFrom(_settings);
@@ -702,7 +708,13 @@ public sealed class TrayApp : IDisposable
                 _settings.Behavior.ShowStartupWindow = v;
                 SettingsStore.Save(_settings);
             },
-            onSwitchInputStyle: SwitchInputStyle);
+            onSwitchInputStyle: SwitchInputStyle,
+            onSwitchProvider: SwitchProvider,
+            onTranslate: TranslateHotkey,
+            onInput: InputHotkey,
+            onToggleTheme: ToggleTheme,
+            onSaveMergedApi: SaveMergedApi,
+            onToggleLanguage: ToggleLanguage);
         _startup.Closed += (_, _) => _startup = null;
         _startup.Show();
         _startup.Activate();
@@ -758,6 +770,55 @@ public sealed class TrayApp : IDisposable
         Log.Info("切换 F9 语言预设: " + InputStylePresets.Resolve(normalized).DisplayName);
     }
 
+
+    private void SwitchProvider(string code)
+    {
+        _settings.Api.Provider = TranslationProviders.Normalize(code);
+        SettingsStore.Save(_settings);
+        _settingsWindow?.SyncProviderFrom(_settings);
+        _inputWindow?.SyncProviderFrom(_settings);
+        _startup?.Refresh(_settings);
+        RebuildTray();
+        Toast(Loc.F("已切换：{0}", "Switched to: {0}", TranslationProviders.Display(_settings)), false);
+    }
+
+    private void ToggleTheme()
+    {
+        _settings.Ui.Theme = _settings.Ui.IsLight ? "dark" : "light";
+        SettingsStore.Save(_settings);
+        UI.Theme.ApplyMode(_settings.Ui.IsLight);
+        RebuildStartup();
+        Toast(_settings.Ui.IsLight ? Loc.T("白天模式", "Light mode") : Loc.T("黑夜模式", "Dark mode"), false);
+    }
+
+    private void ToggleLanguage()
+    {
+        _settings.Ui.Language = Loc.IsEnglish ? Loc.Chinese : Loc.English;
+        SettingsStore.Save(_settings);
+        ApplyLanguage();
+    }
+
+    private void SaveMergedApi(string deepSeekKey, string customId)
+    {
+        if (!string.IsNullOrWhiteSpace(deepSeekKey))
+            SettingsStore.SaveApiKey(_settings, deepSeekKey.Trim());
+        if (_settings.Api.CustomApis.Any(p => p.Id == customId))
+            _settings.Api.CustomApiId = customId;
+        _settings.Normalize();
+        SettingsStore.Save(_settings);
+        _inputWindow?.SyncProviderFrom(_settings);
+        _startup?.Refresh(_settings);
+        Toast(Loc.T("设置已保存", "Settings saved"), false);
+    }
+
+    private void RebuildStartup()
+    {
+        if (_startup == null) { ShowStartup(); return; }
+        bool wasVisible = _startup.IsVisible;
+        _startup.Close();
+        if (wasVisible) ShowStartup();
+    }
+
     private void OpenGlossary()
     {
         Window? owner = _startup is { IsVisible: true } startup
@@ -784,11 +845,19 @@ public sealed class TrayApp : IDisposable
         {
             var languageChanged = !string.Equals(updated.Ui.Language, _settings.Ui.Language,
                 StringComparison.Ordinal);
+            var themeChanged = !string.Equals(updated.Ui.Theme, _settings.Ui.Theme,
+                StringComparison.Ordinal);
             _settings = updated;
+            if (themeChanged) UI.Theme.ApplyMode(_settings.Ui.IsLight);
             _inputWindow?.SyncInputStyleFrom(_settings);
             _inputWindow?.SyncProviderFrom(_settings);
             ApplyHotkeys(notify: true);
             if (languageChanged) ApplyLanguage();
+            else if (themeChanged)
+            {
+                RebuildTray();
+                RebuildStartup();
+            }
             else
             {
                 RebuildTray();
@@ -806,7 +875,20 @@ public sealed class TrayApp : IDisposable
                 _updateProbe = null;
                 _startup?.SetUpdate(new UpdateProbe { Status = UpdateStatus.Unknown });
             }
-        }, RestartAsAdmin);
+        }, RestartAsAdmin, api =>
+        {
+            // API 区单独保存（保存按钮 / 新增 / 切换 / 删除接口 / 关窗口时触发）：
+            // 只合并 DeepSeek 配置与自定义接口列表，保留当前正在用的翻译引擎，
+            // 立即落盘，避免之后 F10 等保存动作把新接口覆盖掉。
+            var provider = _settings.Api.Provider;
+            _settings.Api = api;
+            _settings.Api.Provider = provider;
+            _settings.Normalize();
+            SettingsStore.Save(_settings);
+            _inputWindow?.SyncProviderFrom(_settings);
+            RebuildTray();
+            _startup?.Refresh(_settings);
+        });
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
         _settingsWindow.Activate();

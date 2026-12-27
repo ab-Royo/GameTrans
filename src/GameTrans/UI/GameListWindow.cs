@@ -89,7 +89,7 @@ public sealed class GameListWindow : Window
         var cancelBtn = Theme.Btn(Loc.T("取消", "Cancel"), Close, false, 96);
         var bottom = new Border
         {
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1A1C22")!),
+            Background = Theme.PanelBg,
             BorderBrush = Theme.Line,
             BorderThickness = new Thickness(0, 1, 0, 0),
             Padding = new Thickness(16, 10, 16, 10),

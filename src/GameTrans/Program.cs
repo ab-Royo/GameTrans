@@ -71,6 +71,7 @@ public static class Program
 
         var settings = SettingsStore.Load();
         Loc.SetLanguage(settings.Ui.Language);
+        UI.Theme.ApplyMode(settings.Ui.IsLight);
         Log.Info($"启动 v{Core.AppInfo.Version} · 配置目录 {SettingsStore.DataDir} · 目标游戏 {settings.Games.Current}" +
                  $" · 区域 {settings.Region.Width}x{settings.Region.Height}");
 

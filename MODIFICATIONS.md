@@ -5,9 +5,9 @@
 - 设置 → 模型接口 → 翻译引擎：DeepSeek AI / Google 免费翻译 / 微软免费翻译 / 自定义 AI
 - 自定义 AI：设置 → 模型接口 → 自定义 AI 接口，可保存多个 OpenAI 兼容接口
   （名称 / Base URL / API Key / 模型名，增删改、选中即当前使用）；预置 Gemini、
-  通义千问、智谱、OpenRouter、本地 Ollama 模板一键填充（只填地址与示例模型，
+  通义千问、智谱、OpenRouter、本地 Ollama 模板选了新增接口、绝不覆盖已保存接口/Key（只填地址与示例模型，
   Key 用户自己填，DPAPI 加密保存）；F8 走视觉格式，模型不支持图片时中文提示；
-  F9 纯文本；测试连接发最小文本请求；本地接口（如 Ollama）可不填 Key
+  F9 纯文本；DeepSeek 与自定义 AI 设置分开两区、各自测试按钮只测自己；API 区可单独保存，新增/切换/删除接口与关窗口时自动落盘，已保存接口不消失；本地接口（如 Ollama）可不填 Key
 - Google、微软免密钥；画面翻译（F8）先用 Windows 自带 OCR（Windows.Media.Ocr）认字再翻译，
   需安装对应语言的 OCR 语言包（Windows 设置 → 时间和语言 → 语言和区域 → 可选功能）；
   Google 需代理节点可达（走系统代理）
@@ -28,3 +28,6 @@ UI/InputWindow.cs、SelfTest.cs、GameTrans.csproj、README.md、README.en.md
 
 编译：dotnet publish src/GameTrans/GameTrans.csproj -c Release
 （Linux 交叉编译需加 -p:EnableWindowsTargeting=true）
+
+- 简洁主界面（引擎胶囊 + 截屏/输入大方块）与白天/黑夜模式自由切换；合并版主页面与常用设置同页，分开版为简洁主页 + 独立设置页。
+- 设置页上半部分按预览图简化：外观/引擎胶囊切换、接口配置左右并排（细节收进「更多」）、快捷键三行。

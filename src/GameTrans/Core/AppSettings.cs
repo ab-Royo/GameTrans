@@ -43,6 +43,7 @@ public sealed class AppSettings
     public void Normalize()
     {
         Ui.Language = Loc.NormalizeLanguage(Ui.Language);
+        Ui.Theme = string.Equals(Ui.Theme, "light", StringComparison.OrdinalIgnoreCase) ? "light" : "dark";
         Api.Provider = TranslationProviders.Normalize(Api.Provider);
         Api.Site = ApiSites.Normalize(Api.Site, Ui.Language);
         if (string.IsNullOrWhiteSpace(Api.BaseUrl) || Api.BaseUrl.Trim().Equals("https://api.deepseek.com", StringComparison.OrdinalIgnoreCase))
@@ -98,6 +99,9 @@ public sealed class UiOptions
 {
     /// <summary>界面语言：zh=简体中文，en=English。</summary>
     public string Language { get; set; } = Loc.Chinese;
+    /// <summary>外观：dark=黑夜（默认），light=白天。旧配置无此字段时为 dark。</summary>
+    public string Theme { get; set; } = "dark";
+    public bool IsLight => string.Equals(Theme, "light", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed class ApiOptions

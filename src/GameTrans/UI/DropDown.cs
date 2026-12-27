@@ -38,7 +38,7 @@ public sealed class DropDown : Button
             AllowsTransparency = true,
             Child = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(250, 30, 32, 39)),
+                Background = Theme.CardBg,
                 BorderBrush = Theme.Line,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
@@ -96,7 +96,7 @@ public sealed class DropDown : Button
     {
         var style = new Style(typeof(Button));
         style.Setters.Add(new Setter(Control.BackgroundProperty,
-            new SolidColorBrush(Color.FromRgb(0x1B, 0x1D, 0x23))));
+            Theme.InputBg));
         style.Setters.Add(new Setter(Control.ForegroundProperty, Theme.Text));
         style.Setters.Add(new Setter(Control.BorderBrushProperty, Theme.Line));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
@@ -108,14 +108,14 @@ public sealed class DropDown : Button
 
         var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
         hover.Setters.Add(new Setter(Control.BackgroundProperty,
-            new SolidColorBrush(Color.FromRgb(0x2E, 0x32, 0x40))));
+            Theme.PanelBg));
         hover.Setters.Add(new Setter(Control.BorderBrushProperty, Theme.Accent));
         hover.Setters.Add(new Setter(Control.ForegroundProperty, Theme.Text));
         style.Triggers.Add(hover);
 
         var pressed = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
         pressed.Setters.Add(new Setter(Control.BackgroundProperty,
-            new SolidColorBrush(Color.FromRgb(0x35, 0x39, 0x52))));
+            Theme.PanelBg));
         pressed.Setters.Add(new Setter(Control.BorderBrushProperty, Theme.Accent));
         pressed.Setters.Add(new Setter(Control.ForegroundProperty, Theme.Text));
         style.Triggers.Add(pressed);
@@ -146,7 +146,7 @@ public sealed class DropDown : Button
 
         var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
         hover.Setters.Add(new Setter(Control.BackgroundProperty,
-            new SolidColorBrush(Color.FromRgb(0x35, 0x39, 0x52))));
+            Theme.PanelBg));
         hover.Setters.Add(new Setter(Control.ForegroundProperty, Theme.Text));
         style.Triggers.Add(hover);
         return style;

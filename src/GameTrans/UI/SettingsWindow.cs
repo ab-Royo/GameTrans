@@ -13,6 +13,7 @@ public sealed class SettingsWindow : Window
 {
     private readonly AppSettings _s;
     private readonly Action<AppSettings> _onSave;
+    private readonly Action<ApiOptions>? _onApiSaved;
     private readonly Action? _onRestartElevated;
     private readonly DeepSeekClient _client = new();
 
@@ -26,7 +27,9 @@ public sealed class SettingsWindow : Window
     private Button? _hotkeyInputBtn;
     private Button? _hotkeyRegionBtn;
     private Button? _hotkeyEngineBtn;
-    private DropDown? _providerDrop;
+    private readonly Dictionary<string, Button> _enginePills = new();
+    private readonly Dictionary<string, Button> _themePills = new();
+    private TextBlock? _customTestLabel;
     private ScrollViewer? _scroll;
     private TextBox? _baseUrlBox;
     private StackPanel? _siteLinks;
@@ -44,6 +47,7 @@ public sealed class SettingsWindow : Window
     private string? _editingCustomId;
     private FoldPanel? _customFold;
     private DropDown? _customDrop;
+    private DropDown? _templateDrop;
     private TextBox? _customNameBox;
     private TextBox? _customBaseBox;
     private TextBox? _customModelBox;
@@ -54,18 +58,22 @@ public sealed class SettingsWindow : Window
     private bool _siteTouched;
     private bool _saved;
     private readonly string _languageAtOpen;
+    private readonly string _themeAtOpen;
 
     private int _capturingHotkey; // 0=无 1=翻译 2=输入 3=重新选区 4=切换引擎
 
     /// <summary>英文标签更长，标签列适当加宽。</summary>
     private static double LabelW => Loc.IsEnglish ? 122 : 88;
 
-    public SettingsWindow(AppSettings current, Action<AppSettings> onSave, Action? onRestartElevated = null)
+    public SettingsWindow(AppSettings current, Action<AppSettings> onSave, Action? onRestartElevated = null,
+        Action<ApiOptions>? onApiSaved = null)
     {
         _s = Clone(current);
         _onSave = onSave;
+        _onApiSaved = onApiSaved;
         _onRestartElevated = onRestartElevated;
         _languageAtOpen = _s.Ui.Language;
+        _themeAtOpen = _s.Ui.Theme;
         _keyPassword = SettingsStore.ReadApiKey(_s);
         foreach (var profile in _s.Api.CustomApis)
             _customKeys[profile.Id] = SettingsStore.ReadCustomApiKey(profile);
@@ -89,8 +97,15 @@ public sealed class SettingsWindow : Window
         Loaded += (_, _) => WindowPlacement.FitToCursorMonitor(this);
         Closed += (_, _) =>
         {
-            // 取消/关闭而不保存时还原临时切换的界面语言
-            if (!_saved) Loc.SetLanguage(_languageAtOpen);
+            // 取消/关闭而不保存时还原临时切换的界面语言；
+            // 但 API 配置（DeepSeek + 自定义接口列表）例外：粘贴的 Key 保存后必须存在，
+            // 切换 / 新增 / 直接关窗口都不能让它消失，所以关窗时把 API 区单独落盘。
+            if (!_saved)
+            {
+                PersistApiSection(showToast: false);
+                Loc.SetLanguage(_languageAtOpen);
+                Theme.ApplyMode(_themeAtOpen == "light");
+            }
         };
 
         BuildBody();
@@ -98,6 +113,17 @@ public sealed class SettingsWindow : Window
 
     private static StackPanel Gap(double h) =>
         new() { Height = h, Orientation = Orientation.Vertical };
+
+    /// <summary>窄方块内的上下排字段：小标签在上、控件整行，避免标签列挤占宽度。</summary>
+    private static StackPanel StackField(string label, UIElement control)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 0, 0, 8) };
+        var lb = Theme.L(label, 12, Theme.Sub);
+        lb.Margin = new Thickness(0, 0, 0, 4);
+        sp.Children.Add(lb);
+        sp.Children.Add(control);
+        return sp;
+    }
 
     private static AppSettings Clone(AppSettings s) =>
         JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(s, AppSettings.JsonOpts),
@@ -119,13 +145,15 @@ public sealed class SettingsWindow : Window
         var root = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(16) };
         root.Children.Add(BuildInterfaceCard());
         root.Children.Add(Gap(12));
+        root.Children.Add(BuildEngineCard());
+        root.Children.Add(Gap(12));
         root.Children.Add(BuildApiCard());
+        root.Children.Add(Gap(12));
+        root.Children.Add(BuildHotkeyCard());
         root.Children.Add(Gap(12));
         root.Children.Add(BuildPromptCard());
         root.Children.Add(Gap(12));
         root.Children.Add(BuildOverlayCard());
-        root.Children.Add(Gap(12));
-        root.Children.Add(BuildHotkeyCard());
         root.Children.Add(Gap(12));
         root.Children.Add(BuildAboutCard());
 
@@ -142,7 +170,7 @@ public sealed class SettingsWindow : Window
         var cancelBtn = Theme.Btn(Loc.T("取消", "Cancel"), Close, false, 96);
         var bottom = new Border
         {
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1A1C22")!),
+            Background = Theme.PanelBg,
             BorderBrush = Theme.Line,
             BorderThickness = new Thickness(0, 1, 0, 0),
             Padding = new Thickness(16, 10, 16, 10),
@@ -177,13 +205,96 @@ public sealed class SettingsWindow : Window
         {
             var code = string.Equals(v, labels[1], StringComparison.Ordinal) ? Loc.English : Loc.Chinese;
             SelectLanguage(code);
-        }, 160);
+        }, 220);
+        dd.HorizontalAlignment = HorizontalAlignment.Stretch;
 
-        var hint = Theme.L(Loc.T("切换后界面立即生效，无需重启。", "Applies immediately; no restart needed."),
+        // 外观胶囊二选一（预览图样式）：选中紫色，点击立即预览，取消恢复，保存落盘。
+        _themePills.Clear();
+        var seg = new Grid();
+        seg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        seg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        foreach (var (code, label) in new[]
+                 {
+                     ("dark", Loc.T("黑夜模式", "Dark")),
+                     ("light", Loc.T("白天模式", "Light")),
+                 })
+        {
+            var captured = code;
+            var pill = Theme.Pill(label, _s.Ui.Theme == code, () => SelectTheme(captured));
+            pill.HorizontalAlignment = HorizontalAlignment.Stretch;
+            Grid.SetColumn(pill, code == "dark" ? 0 : 1);
+            _themePills[code] = pill;
+            seg.Children.Add(pill);
+        }
+        var segHost = new Border
+        {
+            Background = Theme.PanelBg,
+            BorderBrush = Theme.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(18),
+            Padding = new Thickness(3),
+            Child = seg,
+        };
+
+        return Theme.Card(Loc.T("语言与外观", "Language & appearance"),
+            Theme.Field(Loc.T("语言", "Language"), dd, LabelW),
+            Theme.Field(Loc.T("外观", "Appearance"), segHost, LabelW));
+    }
+
+    private void SelectTheme(string code)
+    {
+        if (_s.Ui.Theme == code) return;
+        _s.Ui.Theme = code;
+        Theme.ApplyMode(_s.Ui.IsLight);
+        Background = Theme.Bg;
+        Foreground = Theme.Text;
+        BuildBody();
+    }
+
+    // ---------------- 翻译引擎（胶囊） ----------------
+
+    private UIElement BuildEngineCard()
+    {
+        _enginePills.Clear();
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var code in TranslationProviders.All)
+        {
+            var label = code switch
+            {
+                TranslationProviders.Google => Loc.T("Google 免费", "Google free"),
+                TranslationProviders.Microsoft => Loc.T("微软免费", "Microsoft free"),
+                TranslationProviders.Custom => Loc.T("自定义 AI", "Custom AI"),
+                _ => "DeepSeek AI",
+            };
+            var captured = code;
+            var pill = Theme.Pill(label,
+                TranslationProviders.Normalize(_s.Api.Provider) == code,
+                () => SelectProvider(captured));
+            if (row.Children.Count > 0) pill.Margin = new Thickness(8, 0, 0, 0);
+            _enginePills[code] = pill;
+            row.Children.Add(pill);
+        }
+
+        var hint = Theme.L(Loc.F(
+            "各引擎配置独立保存，互不覆盖 · {0} 循环切换",
+            "Each engine keeps its own settings · {0} cycles engines", _s.Hotkeys.EngineText),
             12, Theme.Sub);
+        hint.Margin = new Thickness(0, 8, 0, 0);
 
-        return Theme.Card(Loc.T("语言", "Language"),
-            Theme.Field(Loc.T("语言", "Language"), Theme.Row(12, dd, hint), LabelW));
+        return Theme.Card(Loc.T("翻译引擎", "Engine"), row, hint);
+    }
+
+    private void SelectProvider(string code)
+    {
+        _s.Api.Provider = code;
+        RefreshEnginePills();
+        RefreshPreview();
+    }
+
+    private void RefreshEnginePills()
+    {
+        foreach (var (code, pill) in _enginePills)
+            Theme.RefreshPill(pill, TranslationProviders.Normalize(_s.Api.Provider) == code);
     }
 
     /// <summary>切换界面语言（下拉框与自检共用）：更新配置、按需跟随默认站点，并就地重建页面。</summary>
@@ -217,7 +328,7 @@ public sealed class SettingsWindow : Window
             FontSize = 13,
             PasswordChar = '●',
             Padding = new Thickness(6, 4, 6, 4),
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1B1D23")!),
+            Background = Theme.InputBg,
             Foreground = Theme.Text,
             BorderBrush = Theme.Line,
             BorderThickness = new Thickness(1),
@@ -238,22 +349,15 @@ public sealed class SettingsWindow : Window
         };
         _testLabel = testLabel;
 
-        var keyRow = new Grid();
-        keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(keyBox, 0);
-        var testBtn = Theme.Btn(Loc.T("测试连接", "Test connection"), () => _ = TestAsync(), false, 110);
-        testBtn.Margin = new Thickness(8, 0, 0, 0);
-        Grid.SetColumn(testBtn, 1);
-        keyRow.Children.Add(keyBox);
-        keyRow.Children.Add(testBtn);
+        var testBtn = Theme.Btn(Loc.T("✓ 测试 DeepSeek", "✓ Test DeepSeek"),
+            () => _ = TestAsync(TranslationProviders.DeepSeek, _testLabel), false, 140);
 
-        var baseUrlBox = Theme.T("", 260);
+        var baseUrlBox = Theme.T("");
         _baseUrlBox = baseUrlBox;
         baseUrlBox.Text = _s.Api.BaseUrl;
         baseUrlBox.TextChanged += (_, _) => _s.Api.BaseUrl = baseUrlBox.Text;
 
-        var model = Theme.T("", 260);
+        var model = Theme.T("");
         model.Text = _s.Api.Model;
         model.TextChanged += (_, _) => _s.Api.Model = model.Text;
 
@@ -276,27 +380,26 @@ public sealed class SettingsWindow : Window
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(LabelW, 0, 0, 10),
+            Margin = new Thickness(0, 0, 0, 8),
         };
         _siteLinks = siteLinks;
         RefreshSiteLinks();
 
-        var targetAndBaseRow = Theme.Field(Loc.T("目标 API", "Target API"),
-            Theme.Row(8, site, Theme.L("Base URL", 12, Theme.Sub), baseUrlBox), LabelW);
+        site.HorizontalAlignment = HorizontalAlignment.Stretch;
 
-        var maxTokens = Theme.T(_s.Api.MaxTokens.ToString(), 100);
+        var maxTokens = Theme.T(_s.Api.MaxTokens.ToString());
         maxTokens.TextChanged += (_, _) =>
         {
             if (int.TryParse(maxTokens.Text, out var v)) _s.Api.MaxTokens = v;
         };
 
-        var temp = Theme.T(_s.Api.Temperature.ToString("0.##"), 100);
+        var temp = Theme.T(_s.Api.Temperature.ToString("0.##"));
         temp.TextChanged += (_, _) =>
         {
             if (Theme.TryParseDouble(temp.Text, out var v)) _s.Api.Temperature = v;
         };
 
-        var timeout = Theme.T(_s.Api.TimeoutSeconds.ToString(), 100);
+        var timeout = Theme.T(_s.Api.TimeoutSeconds.ToString());
         timeout.TextChanged += (_, _) =>
         {
             if (int.TryParse(timeout.Text, out var v)) _s.Api.TimeoutSeconds = v;
@@ -317,10 +420,10 @@ public sealed class SettingsWindow : Window
             12, Theme.Sub);
 
         var advancedContent = new StackPanel { Orientation = Orientation.Vertical };
-        advancedContent.Children.Add(Theme.Field("max_tokens", Theme.Row(10, maxTokens,
-            Theme.L("temperature", 12, Theme.Sub), temp,
-            Theme.L(Loc.T("超时(秒)", "Timeout (s)"), 12, Theme.Sub), timeout), LabelW));
-        advancedContent.Children.Add(Theme.Field(Loc.T("截图细节", "Image detail"), detail, LabelW));
+        advancedContent.Children.Add(StackField("max_tokens", maxTokens));
+        advancedContent.Children.Add(StackField("temperature", temp));
+        advancedContent.Children.Add(StackField(Loc.T("超时(秒)", "Timeout (s)"), timeout));
+        advancedContent.Children.Add(StackField(Loc.T("截图细节", "Image detail"), detail));
         advancedContent.Children.Add(detailHint);
         var apiAdvanced = new FoldPanel(Loc.T("高级参数", "Advanced"), advancedContent)
         {
@@ -333,37 +436,55 @@ public sealed class SettingsWindow : Window
             "Both sites share the official endpoint https://api.deepseek.com. This option selects the open-platform entry, docs language and account region; request the API key on the matching platform."),
             12, Theme.Sub);
 
-        var providerLabels = TranslationProviders.All
-            .Select(TranslationProviders.Display).ToArray();
-        var providerDrop = MappedDrop(TranslationProviders.All, providerLabels, _s.Api.Provider,
-            v =>
-            {
-                _s.Api.Provider = v;
-                if (v == TranslationProviders.Custom && _customFold is { IsExpanded: false })
-                    _customFold.Toggle();
-            }, 220);
-        _providerDrop = providerDrop;
-        var providerHint = Theme.L(Loc.T(
-            "DeepSeek AI 看图翻译质量最好，需填写下方 API Key；Google / 微软免费翻译免 Key，画面翻译先用 Windows OCR 认字再翻译（需对应语言的 OCR 语言包，Google 还需代理节点可达）；自定义 AI 可接入任意 OpenAI 兼容接口（见下方「自定义 AI 接口」）。游戏内可按切换引擎热键（默认 F10，在「热键与识别区域」中修改）循环切换四种引擎。",
-            "DeepSeek AI reads the screenshot directly (best quality, API key below). Google / Microsoft free modes need no key: screen text is recognized with Windows OCR first (OCR language pack required; Google also needs a reachable proxy). Custom AI connects any OpenAI-compatible API (see Custom AI APIs below). Press the switch-engine hotkey (F10 by default, changeable under Hotkeys & capture region) to cycle through the four engines in-game."),
-            12, Theme.Sub);
-        providerHint.TextWrapping = TextWrapping.Wrap;
+        // 接口配置左右并排两个方块（预览图样式）：表面只留 Key/选择/保存测试，
+        // 其余字段收进各自「更多」展开区，功能与持久化逻辑不变。
+        var deepSeekMore = new StackPanel { Orientation = Orientation.Vertical };
+        deepSeekMore.Children.Add(StackField(Loc.T("目标 API", "Target API"), site));
+        deepSeekMore.Children.Add(StackField("Base URL", baseUrlBox));
+        deepSeekMore.Children.Add(siteLinks);
+        deepSeekMore.Children.Add(siteNote);
+        deepSeekMore.Children.Add(new Border { Height = 6 });
+        deepSeekMore.Children.Add(StackField(Loc.T("DeepSeek 模型", "DeepSeek model"), model));
+        deepSeekMore.Children.Add(thinking);
+        deepSeekMore.Children.Add(thinkingHint);
+        deepSeekMore.Children.Add(apiAdvanced);
+        var saveDeepSeekBtn = Theme.Btn(Loc.T("保存 DeepSeek 配置", "Save DeepSeek settings"),
+            () => PersistApiSection(showToast: true), false, 170);
+        deepSeekMore.Children.Add(new Border { Height = 8 });
+        deepSeekMore.Children.Add(saveDeepSeekBtn);
 
-        return Theme.Card(Loc.T("模型接口", "Model API"),
-            Theme.Field(Loc.T("翻译引擎", "Engine"), providerDrop, LabelW),
-            providerHint,
-            BuildCustomApiSection(),
-            new Border { Height = 6 },
-            Theme.Field("API Key", keyRow, LabelW),
-            testLabel,
-            targetAndBaseRow,
-            siteLinks,
-            siteNote,
-            new Border { Height = 6 },
-            Theme.Field(Loc.T("模型", "Model"), model, LabelW),
-            thinking,
-            thinkingHint,
-            apiAdvanced);
+        var deepSeekContent = new StackPanel { Orientation = Orientation.Vertical };
+        deepSeekContent.Children.Add(Theme.L(
+            Loc.T("✦ DeepSeek AI 独立配置", "✦ DeepSeek AI (separate)"), 14, Theme.Text, true));
+        deepSeekContent.Children.Add(new Border { Height = 10 });
+        deepSeekContent.Children.Add(StackField("API Key", keyBox));
+        deepSeekContent.Children.Add(testBtn);
+        deepSeekContent.Children.Add(testLabel);
+        deepSeekContent.Children.Add(new FoldPanel(Loc.T("更多", "More"), deepSeekMore)
+        {
+            Margin = new Thickness(0, 6, 0, 0),
+        });
+        var deepSeekSection = new Border
+        {
+            Background = Theme.InputBg,
+            BorderBrush = Theme.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 12, 14, 14),
+            Child = deepSeekContent,
+        };
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var customSection = BuildCustomApiSection();
+        Grid.SetColumn(deepSeekSection, 0);
+        Grid.SetColumn((UIElement)customSection, 2);
+        grid.Children.Add(deepSeekSection);
+        grid.Children.Add((UIElement)customSection);
+
+        return Theme.Card(Loc.T("接口配置", "API settings"), grid);
     }
 
 
@@ -373,8 +494,17 @@ public sealed class SettingsWindow : Window
     private CustomApiProfile? EditingCustom =>
         _s.Api.CustomApis.FirstOrDefault(p => p.Id == _editingCustomId);
 
-    private static string CustomLabel(int index, CustomApiProfile profile) =>
-        $"{index + 1}. {profile.DisplayName}";
+    private string CustomLabel(int index, CustomApiProfile profile)
+    {
+        bool hasKey = _customKeys.TryGetValue(profile.Id, out var k) &&
+                      !string.IsNullOrWhiteSpace(k);
+        string status = hasKey
+            ? Loc.T("（已保存 Key）", " (key saved)")
+            : profile.IsLocal
+                ? Loc.T("（本地免 Key）", " (local, no key)")
+                : Loc.T("（未填 Key）", " (no key yet)");
+        return $"{index + 1}. {profile.DisplayName}{status}";
+    }
 
     /// <summary>
     /// 自定义 AI 接口编辑区：已保存接口下拉（增删改）+ 预置模板一键填充
@@ -382,15 +512,15 @@ public sealed class SettingsWindow : Window
     /// </summary>
     private UIElement BuildCustomApiSection()
     {
-        var content = new StackPanel { Orientation = Orientation.Vertical };
+        var more = new StackPanel { Orientation = Orientation.Vertical };
 
         var intro = Theme.L(Loc.T(
-            "把 GameTrans 当容器用：保存多个 OpenAI 兼容接口（Gemini、通义、智谱、OpenRouter、本地 Ollama 等），引擎选「自定义 AI」时使用下面选中的那个；F10 循环也会切到它。F8 画面翻译需要支持图片输入的视觉模型。API Key 用 DPAPI 加密保存，不会明文落盘。",
-            "Use GameTrans as a container: save several OpenAI-compatible APIs (Gemini, Qwen, GLM, OpenRouter, local Ollama, …). The Custom AI engine uses the one selected below, and F10 cycling reaches it too. F8 screen translation needs a vision model that accepts images. API keys are DPAPI-encrypted, never stored in plain text."),
+            "与 DeepSeek 完全分开；F8 需视觉模型，Key 加密保存。",
+            "Separate from DeepSeek; F8 needs a vision model; keys are encrypted."),
             12, Theme.Sub);
         intro.TextWrapping = TextWrapping.Wrap;
-        content.Children.Add(intro);
-        content.Children.Add(new Border { Height = 8 });
+        more.Children.Add(intro);
+        more.Children.Add(new Border { Height = 8 });
 
         // 已保存接口选择 + 新增 / 删除
         var customDrop = new DropDown(Array.Empty<string>(), "", label =>
@@ -402,26 +532,31 @@ public sealed class SettingsWindow : Window
         _customDrop = customDrop;
         var addBtn = Theme.Btn(Loc.T("新增", "Add"), AddCustom, false, 72);
         var deleteBtn = Theme.Btn(Loc.T("删除", "Delete"), DeleteCustom, false, 72);
-        content.Children.Add(Theme.Field(Loc.T("已保存接口", "Saved APIs"),
-            Theme.Row(8, customDrop, addBtn, deleteBtn), LabelW));
+        customDrop.HorizontalAlignment = HorizontalAlignment.Stretch;
 
-        // 预置模板：选中即填充到当前编辑接口（没有接口时新建一个）
-        var templateLabels = CustomAiTemplates.All.Select(tpl => tpl.Name).ToArray();
-        var templateDrop = new DropDown(templateLabels, templateLabels[0], label =>
+        // 预置模板：只用来新增接口，绝不覆盖已保存接口（旧版会把当前接口改名并清空 Key）。
+        // 下拉默认停在占位项，选完自动回到占位项，避免看起来像「当前接口是 Gemini」。
+        var templatePlaceholder = Loc.T("选择模板新增接口…", "Pick a template to add…");
+        var templateLabels = new[] { templatePlaceholder }
+            .Concat(CustomAiTemplates.All.Select(tpl => tpl.Name)).ToArray();
+        var templateDrop = new DropDown(templateLabels, templatePlaceholder, label =>
         {
             var template = CustomAiTemplates.All.FirstOrDefault(tpl => tpl.Name == label);
             if (template != null) ApplyCustomTemplate(template);
+            _templateDrop?.SetItems(templateLabels, templatePlaceholder);
         }, 220);
+        _templateDrop = templateDrop;
         var templateHint = Theme.L(Loc.T(
-            "选模板自动填名称 / 地址 / 示例模型，Key 自己填；套用模板会清空该接口已填的 Key。",
-            "Picking a template fills name / URL / example model; add your own key. Applying a template clears that API's key."),
+            "选模板会新增一个接口（自动填名称 / 地址 / 示例模型，Key 自己填），不会覆盖已保存的接口和 Key；已有同模板接口时直接切换到它。",
+            "Picking a template adds a new API (name / URL / example model prefilled; add your own key). It never overwrites a saved API or its key; if that template already exists, it just switches to it."),
             12, Theme.Sub);
         templateHint.TextWrapping = TextWrapping.Wrap;
-        content.Children.Add(Theme.Field(Loc.T("预置模板", "Template"), templateDrop, LabelW));
-        content.Children.Add(templateHint);
-        content.Children.Add(new Border { Height = 6 });
+        templateDrop.HorizontalAlignment = HorizontalAlignment.Stretch;
+        more.Children.Add(StackField(Loc.T("预置模板", "Template"), templateDrop));
+        more.Children.Add(templateHint);
+        more.Children.Add(new Border { Height = 6 });
 
-        var nameBox = Theme.T("", 260);
+        var nameBox = Theme.T("");
         _customNameBox = nameBox;
         nameBox.TextChanged += (_, _) =>
         {
@@ -429,9 +564,9 @@ public sealed class SettingsWindow : Window
             EditingCustom.Name = nameBox.Text;
             RefreshCustomDrop();
         };
-        content.Children.Add(Theme.Field(Loc.T("名称", "Name"), nameBox, LabelW));
+        more.Children.Add(StackField(Loc.T("接口名称", "API name"), nameBox));
 
-        var baseBox = Theme.T("", 420);
+        var baseBox = Theme.T("");
         _customBaseBox = baseBox;
         baseBox.TextChanged += (_, _) =>
         {
@@ -439,7 +574,7 @@ public sealed class SettingsWindow : Window
             EditingCustom.BaseUrl = baseBox.Text;
             RefreshCustomHint();
         };
-        content.Children.Add(Theme.Field("Base URL", baseBox, LabelW));
+        more.Children.Add(StackField(Loc.T("接口地址", "API URL"), baseBox));
 
         var keyBox = new PasswordBox
         {
@@ -447,8 +582,7 @@ public sealed class SettingsWindow : Window
             FontSize = 13,
             PasswordChar = '●',
             Padding = new Thickness(6, 4, 6, 4),
-            Width = 420,
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1B1D23")!),
+            Background = Theme.InputBg,
             Foreground = Theme.Text,
             BorderBrush = Theme.Line,
             BorderThickness = new Thickness(1),
@@ -458,11 +592,12 @@ public sealed class SettingsWindow : Window
         {
             if (_refreshingCustom || EditingCustom == null) return;
             _customKeys[EditingCustom.Id] = keyBox.Password;
+            RefreshCustomDrop();
             RefreshCustomHint();
         };
-        content.Children.Add(Theme.Field("API Key", keyBox, LabelW));
+        more.Children.Add(StackField(Loc.T("接口 Key", "API key"), keyBox));
 
-        var modelBox = Theme.T("", 260);
+        var modelBox = Theme.T("");
         _customModelBox = modelBox;
         modelBox.TextChanged += (_, _) =>
         {
@@ -470,24 +605,62 @@ public sealed class SettingsWindow : Window
             EditingCustom.Model = modelBox.Text;
             RefreshCustomHint();
         };
-        content.Children.Add(Theme.Field(Loc.T("模型", "Model"), modelBox, LabelW));
+        more.Children.Add(StackField(Loc.T("接口模型", "API model"), modelBox));
 
         var hint = Theme.L("", 12, Theme.Sub);
         hint.TextWrapping = TextWrapping.Wrap;
         _customHint = hint;
-        content.Children.Add(hint);
+        more.Children.Add(hint);
+        more.Children.Add(new Border { Height = 6 });
 
-        bool expanded = _s.Api.Provider == TranslationProviders.Custom ||
-                        _s.Api.CustomApis.Count > 0;
-        var fold = new FoldPanel(Loc.T("自定义 AI 接口", "Custom AI APIs"), content, expanded)
+        // 自定义接口自己的测试按钮：只测当前选中的自定义接口，与 DeepSeek 测试分开。
+        var customTestLabel = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = Theme.Sub,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        _customTestLabel = customTestLabel;
+        var customTestBtn = Theme.Btn(Loc.T("测试自定义接口", "Test custom API"),
+            () => _ = TestAsync(TranslationProviders.Custom, _customTestLabel), false, 150);
+        var saveCustomBtn = Theme.Btn(Loc.T("保存接口列表", "Save API list"),
+            () => PersistApiSection(showToast: true), true, 140);
+        var persistHint = Theme.L(Loc.T(
+            "粘贴 Key 后点「保存接口列表」立即存盘；切换接口、新增接口、关窗口时也会自动保存，已保存的接口不会消失。",
+            "After pasting a key, click Save API list to store it immediately. Switching APIs, adding one, or closing this window also auto-saves; saved APIs never disappear."),
+            12, Theme.Sub);
+        persistHint.TextWrapping = TextWrapping.Wrap;
+        more.Children.Add(persistHint);
+
+        var fold = new FoldPanel(Loc.T("更多", "More"), more)
         {
             Margin = new Thickness(0, 6, 0, 0),
         };
         _customFold = fold;
 
+        var content = new StackPanel { Orientation = Orientation.Vertical };
+        content.Children.Add(Theme.L(
+            Loc.T("✦ 自定义 AI 接口", "✦ Custom AI APIs"), 14, Theme.Text, true));
+        content.Children.Add(new Border { Height = 10 });
+        content.Children.Add(StackField(Loc.T("已保存接口", "Saved APIs"), customDrop));
+        content.Children.Add(Theme.Row(8, saveCustomBtn, customTestBtn));
+        content.Children.Add(customTestLabel);
+        content.Children.Add(fold);
+        var addRow = Theme.Row(8, addBtn, deleteBtn);
+        addRow.Margin = new Thickness(0, 8, 0, 0);
+        more.Children.Insert(0, addRow);
+
         RefreshCustomDrop();
         RefreshCustomFields();
-        return fold;
+        return new Border
+        {
+            Background = Theme.InputBg,
+            BorderBrush = Theme.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 12, 14, 14),
+            Child = content,
+        };
     }
 
     private List<string> CustomLabels() =>
@@ -566,23 +739,60 @@ public sealed class SettingsWindow : Window
         bool hasKey = _customKeys.TryGetValue(profile.Id, out var plain) &&
                       !string.IsNullOrWhiteSpace(plain);
         _customHint.Text = !profile.IsConfigured
-            ? Loc.T("还差 Base URL 或模型名，填完整后把引擎切到「自定义 AI」，再点下方「测试连接」验证（测试的是当前引擎）。",
-                "Base URL or model is still missing. Fill both, switch the engine to Custom AI, then use Test connection below (it tests the current engine).")
+            ? Loc.T("还差接口地址或模型名，填完整后点下方「测试自定义接口」验证。",
+                "API URL or model is still missing. Fill both, then use Test custom API below.")
             : !hasKey && !profile.IsLocal
                 ? Loc.T("还没填 API Key（本地接口如 Ollama 可不填）。填好后把引擎切到「自定义 AI」即可使用。",
                     "No API key yet (local APIs such as Ollama may skip it). Add one, then switch the engine to Custom AI.")
-                : Loc.F("当前接口「{0}」已就绪：引擎选「自定义 AI」或按 F10 切到它即可；「测试连接」测试的是当前引擎。",
-                    "API \"{0}\" is ready: select the Custom AI engine or press F10 to reach it. Test connection tests the current engine.",
+                : Loc.F("当前接口「{0}」已就绪：引擎选「自定义 AI」或按 F10 切到它即可；下方按钮只测这个自定义接口。",
+                    "API \"{0}\" is ready: select the Custom AI engine or press F10 to reach it. The button below tests only this custom API.",
                     profile.DisplayName);
     }
 
     /// <summary>选中某个已保存接口：同时设为当前使用接口并刷新编辑区。</summary>
-    private void SelectCustom(string id)
+    private void SelectCustom(string id, bool persist = true)
     {
         _editingCustomId = id;
         _s.Api.CustomApiId = id;
         RefreshCustomDrop();
         RefreshCustomFields();
+        // 切换接口时把当前列表（含刚粘贴的 Key）立即落盘，切换不会让已保存接口消失。
+        if (persist) PersistApiSection(showToast: false);
+    }
+
+    /// <summary>
+    /// 把 API 区（DeepSeek 配置 + 全部自定义接口及各自 Key）单独落盘并同步运行中配置，
+    /// 不影响设置页其他未保存的修改。新增 / 切换 / 删除接口、点保存按钮、关窗口时调用，
+    /// 保证粘贴保存的 API 一直存在，不会因切换或新增新接口而消失。
+    /// </summary>
+    private void PersistApiSection(bool showToast)
+    {
+        _s.Api.NormalizeCustomApis();
+        SettingsStore.SaveApiKey(_s, _keyPassword);
+        foreach (var profile in _s.Api.CustomApis)
+            SettingsStore.SaveCustomApiKey(profile,
+                _customKeys.TryGetValue(profile.Id, out var plain) ? plain : "");
+        if (_onApiSaved != null)
+        {
+            var apiClone = JsonSerializer.Deserialize<ApiOptions>(
+                JsonSerializer.Serialize(_s.Api, AppSettings.JsonOpts), AppSettings.JsonOpts);
+            if (apiClone != null) _onApiSaved(apiClone);
+        }
+
+        if (showToast)
+            ToastWindow.ShowToast(Loc.F(
+                "已保存：DeepSeek 配置 + {0} 个自定义接口，切换 / 新增不会消失。",
+                "Saved: DeepSeek settings + {0} custom API(s). Switching or adding more will not lose them.",
+                _s.Api.CustomApis.Count), false);
+    }
+
+    /// <summary>自检钩子：给当前编辑接口填一个测试 Key（不回显内容）。</summary>
+    internal void SetCustomKeyForTest(string plain)
+    {
+        if (EditingCustom == null) throw new InvalidOperationException("没有正在编辑的自定义接口");
+        _customKeys[EditingCustom.Id] = plain;
+        RefreshCustomDrop();
+        RefreshCustomHint();
     }
 
     private void AddCustom()
@@ -600,7 +810,8 @@ public sealed class SettingsWindow : Window
         };
         _s.Api.CustomApis.Add(profile);
         _customKeys[profile.Id] = "";
-        SelectCustom(profile.Id);
+        SelectCustom(profile.Id, persist: false);
+        PersistApiSection(showToast: false);
     }
 
     private void DeleteCustom()
@@ -614,34 +825,61 @@ public sealed class SettingsWindow : Window
         _s.Api.CustomApiId = next?.Id ?? "";
         RefreshCustomDrop();
         RefreshCustomFields();
+        PersistApiSection(showToast: false);
     }
 
-    /// <summary>套用预置模板：填充当前编辑接口（没有则新建），并清空其 Key 待用户填写。</summary>
+    /// <summary>
+    /// 套用预置模板：只新增接口，绝不覆盖已保存接口的名称 / 地址 / 模型 / Key。
+    /// 已有同地址接口时直接切换到它（旧版会把当前接口改成模板并清空 Key，
+    /// 导致智谱接口被 Gemini 模板冲掉）。
+    /// </summary>
     private void ApplyCustomTemplate(CustomAiTemplate template)
     {
-        var profile = EditingCustom;
-        if (profile == null)
+        static string Norm(string? url) => (url ?? "").Trim().TrimEnd('/').ToLowerInvariant();
+        var existing = _s.Api.CustomApis.FirstOrDefault(
+            p => Norm(p.BaseUrl) == Norm(template.BaseUrl));
+        if (existing != null)
         {
-            if (_s.Api.CustomApis.Count >= CustomApiProfile.MaxProfiles)
-            {
-                ToastWindow.ShowToast(Loc.F("最多保存 {0} 个自定义接口",
-                    "At most {0} custom APIs can be saved", CustomApiProfile.MaxProfiles), true);
-                return;
-            }
-
-            profile = new CustomApiProfile();
-            _s.Api.CustomApis.Add(profile);
+            SelectCustom(existing.Id, persist: false);
+            PersistApiSection(showToast: false);
+            ToastWindow.ShowToast(Loc.F(
+                "已有接口「{0}」，已切换到它，没有覆盖任何配置。",
+                "API \"{0}\" already exists; switched to it without overwriting anything.",
+                existing.DisplayName), false);
+            return;
         }
 
-        profile.Name = template.Name;
-        profile.BaseUrl = template.BaseUrl;
-        profile.Model = template.Model;
+        if (_s.Api.CustomApis.Count >= CustomApiProfile.MaxProfiles)
+        {
+            ToastWindow.ShowToast(Loc.F("最多保存 {0} 个自定义接口",
+                "At most {0} custom APIs can be saved", CustomApiProfile.MaxProfiles), true);
+            return;
+        }
+
+        var profile = CustomAiTemplates.CreateProfile(template);
+        _s.Api.CustomApis.Add(profile);
         _customKeys[profile.Id] = "";
-        SelectCustom(profile.Id);
-        ToastWindow.ShowToast(Loc.F("已套用模板「{0}」：{1}。请填写 API Key 后保存。",
-            "Template \"{0}\" applied: {1}. Add your API key, then Save.",
+        SelectCustom(profile.Id, persist: false);
+        PersistApiSection(showToast: false);
+        ToastWindow.ShowToast(Loc.F("已新增接口「{0}」：{1}。请填写接口 Key 后保存。",
+            "Added API \"{0}\": {1}. Add its API key, then Save.",
             template.Name, template.Note), false);
     }
+
+    /// <summary>自检钩子：按模板名走与下拉框相同的套用流程。</summary>
+    internal void ApplyCustomTemplateForTest(string templateName)
+    {
+        var template = CustomAiTemplates.All.FirstOrDefault(tpl => tpl.Name == templateName)
+                       ?? throw new InvalidOperationException("找不到模板: " + templateName);
+        ApplyCustomTemplate(template);
+    }
+
+    /// <summary>自检钩子：当前草稿中的自定义接口（名称 + 是否有 Key），不暴露 Key 内容。</summary>
+    internal string[] CustomProfilesForTest => _s.Api.CustomApis
+        .Select(p => p.DisplayName + "|" +
+                     (_customKeys.TryGetValue(p.Id, out var k) && !string.IsNullOrWhiteSpace(k)
+                         ? "key" : "nokey"))
+        .ToArray();
 
     /// <summary>自检钩子：读取 / 切换“打开思考”复选框，验证界面与配置同步。</summary>
     internal bool ThinkingCheckedForTest => _thinkingCheck?.IsChecked == true;
@@ -682,28 +920,32 @@ public sealed class SettingsWindow : Window
         _siteLinks.Children.Add(Theme.Link(Loc.T("官网 ↗", "Website ↗"), site.WebsiteUrl));
     }
 
-    private async Task TestAsync()
+    /// <summary>
+    /// 分区测试：DeepSeek 区按钮只测 DeepSeek，自定义区按钮只测当前选中的自定义接口，
+    /// 不受当前翻译引擎选择影响，避免测错对象还以为是另一个接口通了。
+    /// </summary>
+    private async Task TestAsync(string provider, TextBlock? label)
     {
-        if (_testLabel == null) return;
-        _testLabel.Foreground = Theme.Sub;
-        _testLabel.Text = Loc.T("测试中…", "Testing…");
+        if (label == null) return;
+        label.Foreground = Theme.Sub;
+        label.Text = Loc.T("测试中…", "Testing…");
         var probe = Clone(_s);
+        probe.Api.Provider = provider;
         probe.Api.TimeoutSeconds = Math.Max(15, probe.Api.TimeoutSeconds);
         foreach (var profile in probe.Api.CustomApis)
             if (_customKeys.TryGetValue(profile.Id, out var plain))
                 SettingsStore.SaveCustomApiKey(profile, plain);
         var r = await _client.TestAsync(probe, _keyPassword, CancellationToken.None);
-        if (_testLabel == null) return;
         if (r.Ok)
         {
-            _testLabel.Foreground = new SolidColorBrush(Color.FromRgb(0x8B, 0xE0, 0x9E));
-            _testLabel.Text = Loc.F("连接正常 · {0} ms · 返回：{1}", "Connected · {0} ms · reply: {1}",
+            label.Foreground = new SolidColorBrush(Color.FromRgb(0x8B, 0xE0, 0x9E));
+            label.Text = Loc.F("连接正常 · {0} ms · 返回：{1}", "Connected · {0} ms · reply: {1}",
                 r.ElapsedMs, r.Text.Replace("\n", " "));
         }
         else
         {
-            _testLabel.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
-            _testLabel.Text = Loc.T("连接失败：", "Connection failed: ") + r.Error;
+            label.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
+            label.Text = Loc.T("连接失败：", "Connection failed: ") + r.Error;
         }
     }
 
@@ -957,11 +1199,7 @@ public sealed class SettingsWindow : Window
     internal void SyncProviderFrom(AppSettings live)
     {
         _s.Api.Provider = TranslationProviders.Normalize(live.Api.Provider);
-        _providerDrop?.SetItems(
-            TranslationProviders.All.Select(TranslationProviders.Display).ToArray(),
-            TranslationProviders.Display(_s.Api.Provider));
-        if (_s.Api.Provider == TranslationProviders.Custom && _customFold is { IsExpanded: false })
-            _customFold.Toggle();
+        RefreshEnginePills();
     }
 
     /// <summary>自检钩子：当前草稿中的语言预设代码。</summary>
@@ -1001,7 +1239,7 @@ public sealed class SettingsWindow : Window
         {
             Width = 620,
             Height = 170,
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#101014")!),
+            Background = Theme.PanelBg,
             BorderBrush = Theme.Line,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
@@ -1255,23 +1493,38 @@ public sealed class SettingsWindow : Window
             "The capture region is stored per target game (switch it under Translation); different games never share one."),
             12, Theme.Sub);
 
-        return Theme.Card(Loc.T("热键与识别区域", "Hotkeys & capture region"),
-            Theme.Field(Loc.T("翻译热键", "Translate hotkey"), Theme.Row(10, _hotkeyTranslateBtn,
-                Theme.L(Loc.T("截图 → 识别 → 叠加显示；再次按下隐藏", "Capture → recognize → overlay; press again to hide"),
-                    12, Theme.Sub)), LabelW),
-            Theme.Field(Loc.T("输入热键", "Input hotkey"), Theme.Row(10, _hotkeyInputBtn,
-                Theme.L(Loc.T("以识别区域左上角为锚点弹出输入框", "Opens the input box anchored to the region"),
-                    12, Theme.Sub)), LabelW),
-            Theme.Field(Loc.T("重新选区热键", "Select-region hotkey"), Theme.Row(10, _hotkeyRegionBtn, clearRegion),
-                LabelW),
-            regionHotkeyHint,
-            Theme.Field(Loc.T("切换引擎热键", "Switch-engine hotkey"), Theme.Row(10, _hotkeyEngineBtn, clearEngine),
-                LabelW),
-            engineHotkeyHint,
-            hint,
-            new Border { Height = 10 },
-            Theme.Field(Loc.T("识别区域", "Capture region"), regionRow, LabelW),
-            regionHint);
+        // 快捷键卡（预览图三行）：左名称、右实际绑定键帽按钮，点击改键；
+        // 选区热键 / 识别区域等收进「更多」。
+        UIElement KeyRow(string label, Button btn, Button? clear = null)
+        {
+            var g = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var lb = Theme.L(label, 13, Theme.Text);
+            Grid.SetColumn(lb, 0);
+            btn.MinWidth = 72;
+            var right = clear == null ? (UIElement)btn : Theme.Row(8, btn, clear);
+            Grid.SetColumn(right, 1);
+            g.Children.Add(lb);
+            g.Children.Add(right);
+            return g;
+        }
+
+        var more = new StackPanel { Orientation = Orientation.Vertical };
+        more.Children.Add(KeyRow(Loc.T("重新选区", "Select region"), _hotkeyRegionBtn, clearRegion));
+        more.Children.Add(regionHotkeyHint);
+        more.Children.Add(new Border { Height = 6 });
+        more.Children.Add(engineHotkeyHint);
+        more.Children.Add(hint);
+        more.Children.Add(new Border { Height = 10 });
+        more.Children.Add(Theme.Field(Loc.T("识别区域", "Capture region"), regionRow, LabelW));
+        more.Children.Add(regionHint);
+
+        return Theme.Card(Loc.T("快捷键", "Hotkeys"),
+            KeyRow(Loc.T("截屏翻译", "Screen translate"), _hotkeyTranslateBtn),
+            KeyRow(Loc.T("输入翻译", "Input translate"), _hotkeyInputBtn),
+            KeyRow(Loc.T("切换引擎", "Switch engine"), _hotkeyEngineBtn, clearEngine),
+            new FoldPanel(Loc.T("更多热键与识别区域", "More hotkeys & capture region"), more));
     }
 
     private async Task PickRegion()

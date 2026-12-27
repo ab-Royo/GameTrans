@@ -56,7 +56,7 @@ public sealed class AdminPromptWindow : Window
 
         var root = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(252, 21, 22, 26)),
+            Background = Theme.WindowBg,
             BorderBrush = new SolidColorBrush(Color.FromRgb(0x8A, 0x6B, 0x2E)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
