@@ -61,6 +61,7 @@ public sealed class TrayApp : IDisposable
     private long _lastTranslateFireTick;
     private long _lastInputFireTick;
     private long _lastRegionFireTick;
+    private long _lastEngineFireTick;
 
     public TrayApp(AppSettings settings)
     {
@@ -70,6 +71,7 @@ public sealed class TrayApp : IDisposable
         _hotkeys.TranslatePressed += () => TranslateHotkey();
         _hotkeys.InputPressed += () => InputHotkey();
         _hotkeys.RegionPressed += () => RegionHotkey();
+        _hotkeys.EnginePressed += () => EngineHotkey();
 
         // 先把启动页显示出来（用户双击后立刻有反馈）；托盘图标与热键注册放到 UI 空闲时再做，
         // 避免启动页出现前就把 UI 线程占住。托盘菜单另等 GDI+ 字体预热完成后再构建。
@@ -225,6 +227,13 @@ public sealed class TrayApp : IDisposable
             null, (_, _) => TranslateHotkey()));
         menu.Items.Add(new ToolStripMenuItem(Loc.F("输入翻译 ({0})", "Input translation ({0})", _settings.Hotkeys.InputText),
             null, (_, _) => InputHotkey()));
+        menu.Items.Add(new ToolStripMenuItem(
+            _settings.Hotkeys.HasEngineHotkey
+                ? Loc.F("切换翻译引擎：{0} ({1})", "Switch engine: {0} ({1})",
+                    TranslationProviders.Display(_settings), _settings.Hotkeys.EngineText)
+                : Loc.F("切换翻译引擎：{0}", "Switch engine: {0}",
+                    TranslationProviders.Display(_settings)),
+            null, (_, _) => EngineHotkey()));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem(Loc.T("启动页…", "Startup page…"), null, (_, _) => ShowStartup()));
         menu.Items.Add(new ToolStripMenuItem(RegionMenuText(), null, (_, _) => PickRegion(showToast: true)));
@@ -315,7 +324,8 @@ public sealed class TrayApp : IDisposable
     {
         var result = _hotkeys.Register(_settings.Hotkeys.TranslateMods, _settings.Hotkeys.TranslateVk,
             _settings.Hotkeys.InputMods, _settings.Hotkeys.InputVk,
-            _settings.Hotkeys.RegionMods, _settings.Hotkeys.RegionVk);
+            _settings.Hotkeys.RegionMods, _settings.Hotkeys.RegionVk,
+            _settings.Hotkeys.EngineMods, _settings.Hotkeys.EngineVk);
 
         if (result.HasError)
         {
@@ -330,11 +340,12 @@ public sealed class TrayApp : IDisposable
         }
 
         Log.Info($"热键注册: {_settings.Hotkeys.TranslateText} / {_settings.Hotkeys.InputText} / " +
-                 $"{_settings.Hotkeys.RegionText} " +
+                 $"{_settings.Hotkeys.RegionText} / {_settings.Hotkeys.EngineText} " +
                  $"-> activate={result.AllNativeRegistered} " +
                  $"(translate native={_hotkeys.TranslateRegisteredNatively}, " +
                  $"input native={_hotkeys.InputRegisteredNatively}, " +
-                 $"region native={_hotkeys.RegionRegisteredNatively})");
+                 $"region native={_hotkeys.RegionRegisteredNatively}, " +
+                 $"engine native={_hotkeys.EngineRegisteredNatively})");
     }
 
     private static void Toast(string text, bool error) => ToastWindow.ShowToast(text, error);
@@ -448,6 +459,24 @@ public sealed class TrayApp : IDisposable
 
     private bool EnsureApiKey()
     {
+        // 免费翻译模式免 Key，不拦。
+        if (TranslationProviders.IsFree(_settings.Api.Provider)) return true;
+        if (TranslationProviders.IsCustom(_settings.Api.Provider))
+        {
+            var profile = _settings.Api.CurrentCustomApi;
+            if (profile is { IsConfigured: true } &&
+                (profile.IsLocal ||
+                 !string.IsNullOrWhiteSpace(SettingsStore.ReadCustomApiKey(profile))))
+                return true;
+            Toast(profile == null
+                ? Loc.T("还没有自定义 AI 接口，请在设置中添加", "No custom AI API yet; add one in Settings")
+                : Loc.F("自定义接口「{0}」未配置完整，请在设置中补全地址 / 模型 / API Key",
+                    "Custom API \"{0}\" is incomplete; finish its URL / model / API key in Settings",
+                    profile.DisplayName), true);
+            OpenSettings();
+            return false;
+        }
+
         if (!string.IsNullOrWhiteSpace(ApiKey)) return true;
         Toast(Loc.T("尚未配置 DeepSeek API Key，请在设置中填写", "No DeepSeek API key yet; add one in Settings"), true);
         OpenSettings();
@@ -503,6 +532,23 @@ public sealed class TrayApp : IDisposable
         if (now - lastTick < DuplicatePressWindowMs) return true;
         lastTick = now;
         return false;
+    }
+
+    /// <summary>切换引擎热键（默认 F10）：DeepSeek → Google 免费 → 微软免费 → 自定义 AI 循环，立即保存并气泡提示。</summary>
+    private void EngineHotkey()
+    {
+        if (IsDuplicatePress(ref _lastEngineFireTick)) return;
+
+        _settings.Api.Provider = TranslationProviders.Next(_settings.Api.Provider,
+            hasCustom: _settings.Api.CustomApis.Count > 0);
+        SettingsStore.Save(_settings);
+        _settingsWindow?.SyncProviderFrom(_settings);
+        _inputWindow?.SyncProviderFrom(_settings);
+        _startup?.Refresh(_settings);
+        RebuildTray();
+        Log.Info("切换翻译引擎: " + TranslationProviders.Display(_settings));
+        Toast(Loc.F("已切换：{0}", "Switched to: {0}",
+            TranslationProviders.Display(_settings)), false);
     }
 
     /// <summary>重新选区热键（默认未绑定）：打开选区窗口；不依赖 API Key。</summary>
@@ -585,7 +631,7 @@ public sealed class TrayApp : IDisposable
         if (r.Ok)
         {
             var status = _settings.Behavior.ShowLatency
-                ? $"{r.ElapsedMs} ms · {_settings.Api.Model}"
+                ? $"{r.ElapsedMs} ms · {TranslationProviders.EngineLabel(_settings)}"
                 : null;
             _overlay.UpdateText(r.Text, status);
             Log.Info($"翻译成功 {r.ElapsedMs}ms, {r.Text.Length} 字");
@@ -740,6 +786,7 @@ public sealed class TrayApp : IDisposable
                 StringComparison.Ordinal);
             _settings = updated;
             _inputWindow?.SyncInputStyleFrom(_settings);
+            _inputWindow?.SyncProviderFrom(_settings);
             ApplyHotkeys(notify: true);
             if (languageChanged) ApplyLanguage();
             else

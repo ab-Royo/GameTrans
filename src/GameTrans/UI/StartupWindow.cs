@@ -303,11 +303,26 @@ public sealed class StartupWindow : Window
             InputStylePresets.Resolve(s.Prompt.InputStyle).DisplayName);
         RefreshInputStyleHint();
 
-        bool hasKey = !string.IsNullOrEmpty(s.Api.ApiKeyProtected);
+        bool freeMode = TranslationProviders.IsFree(s.Api.Provider);
+        bool customMode = TranslationProviders.IsCustom(s.Api.Provider);
+        var custom = s.Api.CurrentCustomApi;
+        bool hasKey = freeMode
+                      || (customMode
+                          ? custom is { IsConfigured: true } &&
+                            (custom.IsLocal || !string.IsNullOrEmpty(custom.ApiKeyProtected))
+                          : !string.IsNullOrEmpty(s.Api.ApiKeyProtected));
         var site = ApiSites.Resolve(s.Api.Site);
-        _apiValue.Text = hasKey
-            ? Loc.F("已配置（{0} · {1}）", "Configured ({0} · {1})", s.Api.Model, site.Display)
-            : Loc.T("未配置", "Not configured");
+        _apiValue.Text = freeMode
+            ? TranslationProviders.Display(s.Api.Provider)
+            : customMode
+                ? hasKey
+                    ? Loc.F("已配置（{0} · {1}）", "Configured ({0} · {1})",
+                        TranslationProviders.Display(s), custom!.Model)
+                    : TranslationProviders.Display(s) +
+                      Loc.T("（未配置完整）", " (incomplete)")
+                : hasKey
+                    ? Loc.F("已配置（{0} · {1}）", "Configured ({0} · {1})", s.Api.Model, site.Display)
+                    : Loc.T("未配置", "Not configured");
         _apiValue.Foreground = hasKey ? new SolidColorBrush(Color.FromRgb(0x8B, 0xE0, 0x9E))
             : new SolidColorBrush(Color.FromRgb(0xFF, 0xC1, 0x66));
         _apiHint.Text = hasKey
@@ -316,8 +331,11 @@ public sealed class StartupWindow : Window
                 Languages.Display(s.Prompt.TargetLanguage),
                 Languages.Display(s.Prompt.InputSourceLanguage),
                 Languages.Display(s.Prompt.InputTargetLanguage))
-            : Loc.T("尚未配置，请在「设置」中填写 DeepSeek API Key",
-                "Not configured yet. Add your DeepSeek API key in Settings.");
+            : customMode
+                ? Loc.T("自定义接口未配置完整，请在「设置」中补全地址 / 模型 / API Key",
+                    "Custom API is incomplete. Finish its URL / model / API key in Settings.")
+                : Loc.T("尚未配置，请在「设置」中填写 DeepSeek API Key",
+                    "Not configured yet. Add your DeepSeek API key in Settings.");
 
         bool hasRegion = s.Region.IsUsable;
         _regionValue.Text = hasRegion

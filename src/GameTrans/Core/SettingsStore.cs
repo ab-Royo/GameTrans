@@ -106,24 +106,32 @@ public static class SettingsStore
         }
     }
 
-    public static void SaveApiKey(AppSettings s, string plain)
-    {
-        if (string.IsNullOrWhiteSpace(plain))
-        {
-            s.Api.ApiKeyProtected = "";
-            return;
-        }
+    public static void SaveApiKey(AppSettings s, string plain) =>
+        s.Api.ApiKeyProtected = ProtectKey(plain);
 
+    public static string ReadApiKey(AppSettings s) => UnprotectKey(s.Api.ApiKeyProtected);
+
+    /// <summary>保存某个自定义接口的 API Key（DPAPI 加密，与 DeepSeek Key 同一方式）。</summary>
+    public static void SaveCustomApiKey(CustomApiProfile profile, string plain) =>
+        profile.ApiKeyProtected = ProtectKey(plain);
+
+    /// <summary>读取某个自定义接口的 API Key 明文（仅内存使用，不落盘、不写日志）。</summary>
+    public static string ReadCustomApiKey(CustomApiProfile? profile) =>
+        profile == null ? "" : UnprotectKey(profile.ApiKeyProtected);
+
+    private static string ProtectKey(string plain)
+    {
+        if (string.IsNullOrWhiteSpace(plain)) return "";
         var cipher = Win32.Protect(Encoding.UTF8.GetBytes(plain.Trim()));
-        s.Api.ApiKeyProtected = cipher == null ? "" : Convert.ToBase64String(cipher);
+        return cipher == null ? "" : Convert.ToBase64String(cipher);
     }
 
-    public static string ReadApiKey(AppSettings s)
+    private static string UnprotectKey(string? protectedBase64)
     {
-        if (string.IsNullOrEmpty(s.Api.ApiKeyProtected)) return "";
+        if (string.IsNullOrEmpty(protectedBase64)) return "";
         try
         {
-            var cipher = Convert.FromBase64String(s.Api.ApiKeyProtected);
+            var cipher = Convert.FromBase64String(protectedBase64);
             var plain = Win32.Unprotect(cipher);
             return plain == null ? "" : Encoding.UTF8.GetString(plain);
         }

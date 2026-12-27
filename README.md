@@ -53,6 +53,8 @@
 
 - **画面翻译 `F8`**：全屏冻结后拖拽框选，支持多显示器与混合 DPI；选区按目标游戏保存，再按一次隐藏叠加层。
 - **输入翻译 `F9`**：在选区左上角打开输入框，输入文字后自动翻译并复制到剪贴板；可选直接键入游戏。
+- **四引擎切换 `F10`**：DeepSeek AI（看图翻译，需 API Key）/ Google 免费翻译 / 微软免费翻译（免 Key，画面翻译先用 Windows OCR 认字再翻译，需对应语言的 OCR 语言包，Google 还需代理节点可达）/ 自定义 AI（任意 OpenAI 兼容接口，可保存多个）。设置 → 模型接口可直接选择，游戏内按 `F10` 循环切换并气泡提示当前引擎；热键可在设置 → 热键与识别区域修改或清除。
+- **自定义 AI 接口**：设置 → 模型接口 → 自定义 AI 接口，可保存多个 OpenAI 兼容接口（名称 / Base URL / API Key / 模型名，增删改、选中即当前使用），预置 Gemini、通义千问、智谱、OpenRouter、本地 Ollama 模板一键填充（Key 自己填，DPAPI 加密保存）。F8 画面翻译需支持图片输入的视觉模型，模型不支持看图时会给出中文提示；本地接口（如 Ollama）可不填 Key。
 - **语言预设（仅 F9）**：自然（默认）/ 职业玩家 / 攻击性三档风格。设置页与启动页可直接选择；F9 窗口显示当前风格，打开时可用数字键盘的 `Num4` 和 `Num6` 两个按键切换。F8 画面翻译不读取该预设，保持原有语气规则。
 - **叠加样式**：背景、字体、配色、边框、圆角与对齐方式可调；默认向下扩展，也可贴在选区四侧并在空间不足时自动翻侧。
 - **多语言 · 多游戏**：源语言可自动识别，支持中 / 英 / 韩 / 日 / 俄；每个目标游戏独立保存识别区域与术语表，切换游戏即切换配置。
@@ -108,7 +110,7 @@
 
 ### 快捷键
 
-- 入口：设置 → 热键与识别区域。点击「翻译热键」「输入热键」或「重新选区热键」后直接按下组合键即可录制，`Esc` 取消。翻译 / 输入默认 `F8` / `F9`，重新选区默认不绑定，也可用「清除」恢复未绑定。
+- 入口：设置 → 热键与识别区域。点击「翻译热键」「输入热键」「重新选区热键」或「切换引擎热键」后直接按下组合键即可录制，`Esc` 取消。翻译 / 输入 / 切换引擎默认 `F8` / `F9` / `F10`，重新选区默认不绑定；重新选区与切换引擎可用「清除」恢复未绑定。切换引擎在 DeepSeek AI → Google 免费翻译 → 微软免费翻译 → 自定义 AI（当前选中的接口）之间循环（未保存自定义接口时跳过最后一档），切换后气泡提示当前引擎并立即保存，托盘菜单也可切换。
 - 支持字母、数字、F 区、方向键、`Home` / `End` 等键盘按键，以及鼠标中键、侧键1、侧键2；可叠加 `Ctrl` / `Alt` / `Shift` / `Win`，例如 `Ctrl+鼠标侧键1`。
 - 键盘热键优先用 `RegisterHotKey` 注册，并以 `GetAsyncKeyState` 轮询作为兜底：注册失败或部分游戏不传递热键消息时仍然有效，且不会安装全局键盘钩子。鼠标键只能轮询，若游戏也绑定了同一键，两边会同时响应。
 
@@ -140,7 +142,9 @@
 | 分组 | 字段 | 说明 |
 |---|---|---|
 | `ui` | `language` | 界面语言：`zh` / `en`，默认 `zh` |
-| `api` | `site` | 目标 API：`cn` 中国站 / `intl` 国际站；缺省或非法值按界面语言取默认 |
+| `api` | `provider` | 翻译引擎：`deepseek` DeepSeek AI（默认）/ `google` Google 免费 / `microsoft` 微软免费 / `custom` 自定义 AI；缺省或非法值回退 `deepseek` |
+| | `customApis` · `customApiId` | 已保存的自定义 AI 接口列表（`id` / `name` / `baseUrl` / `model` / `apiKeyProtected`，Key 为 DPAPI 密文）与当前选中接口的 `id` |
+| | `site` | 目标 API：`cn` 中国站 / `intl` 国际站；缺省或非法值按界面语言取默认 |
 | | `baseUrl` · `model` | 接口地址默认 `https://api.deepseek.com`（可自定义网关）；模型默认 `deepseek-flash` |
 | | `apiKeyProtected` | DPAPI 加密后的 API Key，由程序写入，勿手工填写明文 |
 | | `screenshotDetail` · `maxTokens` · `temperature` · `timeoutSeconds` | `screenshotDetail` 默认 `auto`（当前等同 `original`）：`high` / `original` 保留原图细节，`low` 缩至 512×512；旧 `detail` 字段已作废、不再读取；其余默认 `2048` / `0.2` / `90` |
@@ -156,7 +160,7 @@
 | | `showStatus` · `textShadow` · `autoScaleFont` / `minFontSize` | 耗时显示、文字投影、字号自适应与下限 |
 | | `overflowMode` · `placement` | `expand` 向下扩展 / `shrink` 缩放适配；`placement` 为 `overlay` 覆盖（默认）/ `above` / `below` / `left` / `right`，贴边自动翻侧、两侧都放不下回退覆盖 |
 | | `clickThrough` · `excludeFromCapture` | 点击穿透；从截图 / 录制中排除叠加层，默认 `true`。开启时 NVIDIA 即时重放会被停录，使用 NVIDIA 录制时设为 `false` |
-| `hotkeys` | `translateVk` / `translateMods` · `inputVk` / `inputMods` · `regionVk` / `regionMods` | 画面翻译默认 `F8`（`0x77`），输入翻译默认 `F9`（`0x78`），重新选区默认 `0` 不绑定；鼠标中键 / 侧键1 / 侧键2 为 `0x04` / `0x05` / `0x06` |
+| `hotkeys` | `translateVk` / `translateMods` · `inputVk` / `inputMods` · `regionVk` / `regionMods` · `engineVk` / `engineMods` | 画面翻译默认 `F8`（`0x77`），输入翻译默认 `F9`（`0x78`），切换引擎默认 `F10`（`0x79`），重新选区默认 `0` 不绑定；鼠标中键 / 侧键1 / 侧键2 为 `0x04` / `0x05` / `0x06` |
 | `behavior` | `showStartupWindow` / `inputOpacity` · `checkUpdates` · `showLatency` / `copyInputResult` / `simulateInput` | 启动页开关（默认 `true`）与输入框不透明度；自动检查更新默认 `false`；耗时显示、自动复制默认 `true`，模拟输入默认 `false` |
 
 > 1.8.0 起，识别区域与术语表移入 `games.list[]`，顶层 `region` 与 `prompt.gameName` / `prompt.glossary` 不再写入。升级会自动迁移：自定义作品名建立同名游戏档案，旧默认作品名或空名并入「通用」；首次保存即写为新格式。从 1.2.x 及更早版本升级时，旧语言名也会自动归一化为语言代码。

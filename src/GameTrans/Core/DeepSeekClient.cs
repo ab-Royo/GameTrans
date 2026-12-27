@@ -15,11 +15,14 @@ public sealed record TranslationResult(bool Ok, string Text, string? Error, long
 }
 
 /// <summary>
-/// DeepSeek 视觉/文本翻译客户端（OpenAI 兼容 Chat Completions）。
-/// 文档：POST {base}/chat/completions，content 为 block 数组，image_url 支持 data URL。
+/// AI 翻译客户端（OpenAI 兼容 Chat Completions）：DeepSeek 与自定义 AI 共用同一格式，
+/// POST {base}/chat/completions，content 为 block 数组，image_url 支持 data URL；
+/// Google / 微软免费模式分发给 <see cref="FreeTranslateClient"/>。
 /// </summary>
 public sealed class DeepSeekClient
 {
+    private readonly FreeTranslateClient _free = new();
+
     private static readonly HttpClient Http = new(new SocketsHttpHandler
     {
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
@@ -35,11 +38,21 @@ public sealed class DeepSeekClient
     public async Task<TranslationResult> TranslateImageAsync(byte[] png, AppSettings s, string apiKey,
         CancellationToken ct)
     {
+        if (TranslationProviders.IsFree(s.Api.Provider))
+            return await _free.TranslateImageAsync(png, s, ct).ConfigureAwait(false);
+
         if (png is null || png.Length == 0) return TranslationResult.Fail(Loc.T("截图为空", "Screenshot is empty"));
-        if (string.IsNullOrWhiteSpace(apiKey))
-            return TranslationResult.Fail(Loc.T("未配置 API Key，请到设置里填写", "No API key configured. Open Settings to add one."));
+        var target = ResolveTarget(s, apiKey, out var error);
+        if (target == null) return TranslationResult.Fail(error!);
 
         var b64 = Convert.ToBase64String(png);
+        var imageUrl = new Dictionary<string, object?>
+        {
+            ["url"] = "data:image/png;base64," + b64,
+        };
+        // 自定义接口对 detail 字段支持不一：auto 时省略，明确选了档位才发送。
+        if (!target.IsCustom || s.Api.ScreenshotDetail != "auto")
+            imageUrl["detail"] = s.Api.ScreenshotDetail;
         var content = new object[]
         {
             new Dictionary<string, object?>
@@ -50,24 +63,24 @@ public sealed class DeepSeekClient
             new Dictionary<string, object?>
             {
                 ["type"] = "image_url",
-                ["image_url"] = new Dictionary<string, object?>
-                {
-                    ["url"] = "data:image/png;base64," + b64,
-                    ["detail"] = s.Api.ScreenshotDetail,
-                },
+                ["image_url"] = imageUrl,
             },
         };
 
-        return await SendAsync(s, apiKey, Prompts.System(s), content, ct).ConfigureAwait(false);
+        return await SendAsync(s, target, Prompts.System(s), content, isImage: true, ct)
+            .ConfigureAwait(false);
     }
 
     public async Task<TranslationResult> TranslateTextAsync(string text, AppSettings s, string apiKey,
         CancellationToken ct)
     {
+        if (TranslationProviders.IsFree(s.Api.Provider))
+            return await _free.TranslateTextAsync(text, s, ct).ConfigureAwait(false);
+
         if (string.IsNullOrWhiteSpace(text))
             return TranslationResult.Fail(Loc.T("没有输入内容", "Nothing to translate"));
-        if (string.IsNullOrWhiteSpace(apiKey))
-            return TranslationResult.Fail(Loc.T("未配置 API Key，请到设置里填写", "No API key configured. Open Settings to add one."));
+        var target = ResolveTarget(s, apiKey, out var error);
+        if (target == null) return TranslationResult.Fail(error!);
 
         // F9 输入翻译：方向由 Prompt.Input* 决定（默认 中文 → 英文）
         var content = new object[]
@@ -79,13 +92,17 @@ public sealed class DeepSeekClient
             },
         };
 
-        return await SendAsync(s, apiKey, Prompts.TextSystem(s), content, ct).ConfigureAwait(false);
+        return await SendAsync(s, target, Prompts.TextSystem(s), content, isImage: false, ct)
+            .ConfigureAwait(false);
     }
 
     public async Task<TranslationResult> TestAsync(AppSettings s, string apiKey, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(apiKey))
-            return TranslationResult.Fail(Loc.T("未配置 API Key", "No API key configured"));
+        if (TranslationProviders.IsFree(s.Api.Provider))
+            return await _free.TestAsync(s, ct).ConfigureAwait(false);
+
+        var target = ResolveTarget(s, apiKey, out var error);
+        if (target == null) return TranslationResult.Fail(error!);
 
         const string probe = "请只回复两个字：正常";
         var content = new object[]
@@ -93,11 +110,62 @@ public sealed class DeepSeekClient
             new Dictionary<string, object?> { ["type"] = "text", ["text"] = probe },
         };
 
-        return await SendAsync(s, apiKey, Prompts.TextSystem(s), content, ct).ConfigureAwait(false);
+        return await SendAsync(s, target, Prompts.TextSystem(s), content, isImage: false, ct)
+            .ConfigureAwait(false);
     }
 
-    private async Task<TranslationResult> SendAsync(AppSettings s, string apiKey, string systemPrompt,
-        object[] userContent, CancellationToken outerCt)
+    /// <summary>一次 AI 请求的实际目标：DeepSeek 用顶层配置，自定义 AI 用当前选中的接口配置。</summary>
+    internal sealed record AiTarget(string BaseUrl, string Model, string ApiKey, bool IsCustom);
+
+    /// <summary>
+    /// 解析当前引擎的请求目标并做前置校验；校验不过返回 null 并给出中文错误说明。
+    /// 自定义接口的 Key 在此从 DPAPI 密文解密（仅内存），本地接口允许无 Key。
+    /// </summary>
+    private static AiTarget? ResolveTarget(AppSettings s, string deepSeekApiKey, out string? error)
+    {
+        error = null;
+        if (!TranslationProviders.IsCustom(s.Api.Provider))
+        {
+            if (string.IsNullOrWhiteSpace(deepSeekApiKey))
+            {
+                error = Loc.T("未配置 API Key，请到设置里填写",
+                    "No API key configured. Open Settings to add one.");
+                return null;
+            }
+
+            return new AiTarget(s.Api.BaseUrl, s.Api.Model, deepSeekApiKey.Trim(), IsCustom: false);
+        }
+
+        var profile = s.Api.CurrentCustomApi;
+        if (profile == null)
+        {
+            error = Loc.T("还没有自定义 AI 接口：请到设置 → 模型接口 → 自定义 AI 接口里添加一个",
+                "No custom AI API yet. Add one under Settings → Model API → Custom AI APIs.");
+            return null;
+        }
+
+        if (!profile.IsConfigured)
+        {
+            error = Loc.F("自定义接口「{0}」还没填完整：请在设置里补上 Base URL 和模型名",
+                "Custom API \"{0}\" is incomplete: fill in its Base URL and model name in Settings.",
+                profile.DisplayName);
+            return null;
+        }
+
+        var key = SettingsStore.ReadCustomApiKey(profile);
+        if (string.IsNullOrWhiteSpace(key) && !profile.IsLocal)
+        {
+            error = Loc.F("自定义接口「{0}」未填写 API Key，请到设置里填写（本地接口如 Ollama 可不填）",
+                "Custom API \"{0}\" has no API key. Add one in Settings (local APIs such as Ollama may skip it).",
+                profile.DisplayName);
+            return null;
+        }
+
+        return new AiTarget(profile.BaseUrl, profile.Model, key.Trim(), IsCustom: true);
+    }
+
+    private async Task<TranslationResult> SendAsync(AppSettings s, AiTarget target, string systemPrompt,
+        object[] userContent, bool isImage, CancellationToken outerCt)
     {
         var sw = Stopwatch.StartNew();
         int attempt = 0;
@@ -111,10 +179,11 @@ public sealed class DeepSeekClient
 
             try
             {
-                var body = BuildRequestBody(s, systemPrompt, userContent);
+                var body = BuildRequestBody(s, target, systemPrompt, userContent);
 
-                using var req = new HttpRequestMessage(HttpMethod.Post, BuildEndpoint(s.Api.BaseUrl));
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+                using var req = new HttpRequestMessage(HttpMethod.Post, BuildEndpoint(target.BaseUrl));
+                if (target.ApiKey.Length > 0)
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.ApiKey);
                 req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                 req.Content = new StringContent(JsonSerializer.Serialize(body, AppSettings.JsonOpts),
                     Encoding.UTF8, "application/json");
@@ -128,6 +197,9 @@ public sealed class DeepSeekClient
                 if (!resp.IsSuccessStatusCode)
                 {
                     var msg = ExtractError(raw) ?? $"HTTP {status}";
+                    if (isImage && target.IsCustom && LooksLikeVisionUnsupported(status, msg))
+                        msg += Loc.T("（可能是该模型不支持图片输入：F8 画面翻译需要视觉模型，请换一个支持看图的模型，或改用 Google / 微软免费翻译）",
+                            " (the model may not support image input: F8 screen translation needs a vision model; pick one that can read images, or use Google / Microsoft free modes)");
                     last = TranslationResult.Fail(msg, sw.ElapsedMilliseconds, status);
                     // 429/5xx 重试一次
                     if ((status == 429 || status >= 500) && attempt < 2)
@@ -159,7 +231,7 @@ public sealed class DeepSeekClient
             catch (HttpRequestException ex)
             {
                 // 把「不知道这样的主机」等系统错误映射成可执行提示（加速器 / VPN / 代理常见问题）。
-                var explanation = NetworkDiagnostics.ExplainRequestFailure(ex, s.Api.BaseUrl);
+                var explanation = NetworkDiagnostics.ExplainRequestFailure(ex, target.BaseUrl);
                 last = TranslationResult.Fail(explanation, sw.ElapsedMilliseconds);
                 Log.Warn($"网络请求失败（第 {attempt} 次）：{ex.Message}");
 
@@ -168,7 +240,7 @@ public sealed class DeepSeekClient
             }
             catch (Exception ex)
             {
-                Log.Error("DeepSeek 请求异常: " + ex);
+                Log.Error("AI 请求异常: " + ex);
                 return TranslationResult.Fail(Loc.T("请求异常：", "Request failed: ") + ex.Message,
                     sw.ElapsedMilliseconds);
             }
@@ -180,16 +252,17 @@ public sealed class DeepSeekClient
     }
 
     /// <summary>
-    /// 构造 chat/completions 请求体。思考开关使用互斥的两种字段：
+    /// 构造 chat/completions 请求体。DeepSeek 的思考开关使用互斥的两种字段：
     /// 关闭（默认）发送 thinking.type=disabled，避免隐藏思考拖慢翻译；
-    /// 打开发送 reasoning_effort=high。
+    /// 打开发送 reasoning_effort=high。自定义接口不发送这两个 DeepSeek 专有字段，
+    /// 避免被对方以未知参数拒绝。
     /// </summary>
-    internal static Dictionary<string, object?> BuildRequestBody(AppSettings s, string systemPrompt,
-        object[] userContent)
+    internal static Dictionary<string, object?> BuildRequestBody(AppSettings s, AiTarget target,
+        string systemPrompt, object[] userContent)
     {
         var body = new Dictionary<string, object?>
         {
-            ["model"] = s.Api.Model,
+            ["model"] = target.Model,
             ["messages"] = new object[]
             {
                 new Dictionary<string, object?>
@@ -207,16 +280,29 @@ public sealed class DeepSeekClient
             ["temperature"] = s.Api.Temperature,
             ["stream"] = false,
         };
-        if (s.Api.EnableThinking)
+        if (!target.IsCustom)
         {
-            body["reasoning_effort"] = "high";
-        }
-        else
-        {
-            body["thinking"] = new Dictionary<string, object?> { ["type"] = "disabled" };
+            if (s.Api.EnableThinking)
+            {
+                body["reasoning_effort"] = "high";
+            }
+            else
+            {
+                body["thinking"] = new Dictionary<string, object?> { ["type"] = "disabled" };
+            }
         }
 
         return body;
+    }
+
+    /// <summary>粗判「模型不支持图片」类错误：400/404/422 且报错提到图片/视觉/多模态等关键词。</summary>
+    private static bool LooksLikeVisionUnsupported(int status, string message)
+    {
+        if (status is not (400 or 404 or 422)) return false;
+        var m = message.ToLowerInvariant();
+        return m.Contains("image") || m.Contains("vision") || m.Contains("multimodal")
+               || m.Contains("multi-modal") || m.Contains("图片") || m.Contains("视觉")
+               || m.Contains("content type") || m.Contains("unsupported");
     }
 
     private static string BuildEndpoint(string baseUrl)
