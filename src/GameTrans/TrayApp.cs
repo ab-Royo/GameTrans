@@ -61,6 +61,7 @@ public sealed class TrayApp : IDisposable
     private long _lastTranslateFireTick;
     private long _lastInputFireTick;
     private long _lastRegionFireTick;
+    private long _lastEngineFireTick;
 
     public TrayApp(AppSettings settings)
     {
@@ -70,6 +71,7 @@ public sealed class TrayApp : IDisposable
         _hotkeys.TranslatePressed += () => TranslateHotkey();
         _hotkeys.InputPressed += () => InputHotkey();
         _hotkeys.RegionPressed += () => RegionHotkey();
+        _hotkeys.EnginePressed += () => EngineHotkey();
 
         // 先把启动页显示出来（用户双击后立刻有反馈）；托盘图标与热键注册放到 UI 空闲时再做，
         // 避免启动页出现前就把 UI 线程占住。托盘菜单另等 GDI+ 字体预热完成后再构建。
@@ -225,6 +227,13 @@ public sealed class TrayApp : IDisposable
             null, (_, _) => TranslateHotkey()));
         menu.Items.Add(new ToolStripMenuItem(Loc.F("输入翻译 ({0})", "Input translation ({0})", _settings.Hotkeys.InputText),
             null, (_, _) => InputHotkey()));
+        menu.Items.Add(new ToolStripMenuItem(
+            _settings.Hotkeys.HasEngineHotkey
+                ? Loc.F("切换翻译引擎：{0} ({1})", "Switch engine: {0} ({1})",
+                    TranslationProviders.Display(_settings), _settings.Hotkeys.EngineText)
+                : Loc.F("切换翻译引擎：{0}", "Switch engine: {0}",
+                    TranslationProviders.Display(_settings)),
+            null, (_, _) => EngineHotkey()));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem(Loc.T("启动页…", "Startup page…"), null, (_, _) => ShowStartup()));
         menu.Items.Add(new ToolStripMenuItem(RegionMenuText(), null, (_, _) => PickRegion(showToast: true)));
@@ -315,7 +324,8 @@ public sealed class TrayApp : IDisposable
     {
         var result = _hotkeys.Register(_settings.Hotkeys.TranslateMods, _settings.Hotkeys.TranslateVk,
             _settings.Hotkeys.InputMods, _settings.Hotkeys.InputVk,
-            _settings.Hotkeys.RegionMods, _settings.Hotkeys.RegionVk);
+            _settings.Hotkeys.RegionMods, _settings.Hotkeys.RegionVk,
+            _settings.Hotkeys.EngineMods, _settings.Hotkeys.EngineVk);
 
         if (result.HasError)
         {
@@ -330,11 +340,12 @@ public sealed class TrayApp : IDisposable
         }
 
         Log.Info($"热键注册: {_settings.Hotkeys.TranslateText} / {_settings.Hotkeys.InputText} / " +
-                 $"{_settings.Hotkeys.RegionText} " +
+                 $"{_settings.Hotkeys.RegionText} / {_settings.Hotkeys.EngineText} " +
                  $"-> activate={result.AllNativeRegistered} " +
                  $"(translate native={_hotkeys.TranslateRegisteredNatively}, " +
                  $"input native={_hotkeys.InputRegisteredNatively}, " +
-                 $"region native={_hotkeys.RegionRegisteredNatively})");
+                 $"region native={_hotkeys.RegionRegisteredNatively}, " +
+                 $"engine native={_hotkeys.EngineRegisteredNatively})");
     }
 
     private static void Toast(string text, bool error) => ToastWindow.ShowToast(text, error);
@@ -342,10 +353,11 @@ public sealed class TrayApp : IDisposable
     private string ApiKey => SettingsStore.ReadApiKey(_settings);
 
     /// <summary>在后台做一次网络探测，并把结果同步到启动页；网络异常时可弹出提示。</summary>
-    private Task<NetworkProbe?> RefreshNetworkAsync(bool notify)
+    private Task<NetworkProbe?> RefreshNetworkAsync(bool notify, bool force = false)
     {
         // 探测进行中时复用同一个任务：托盘「网络诊断…」在启动探测未完成时也不会拿到空结果。
-        if (_networkTask is { IsCompleted: false }) return _networkTask;
+        // force 时（手动诊断 / 刚切换引擎）不复用旧引擎的在途探测，重新按当前引擎探测。
+        if (!force && _networkTask is { IsCompleted: false }) return _networkTask;
         _networkTask = ProbeNetworkCoreAsync(notify);
         return _networkTask;
     }
@@ -356,7 +368,10 @@ public sealed class TrayApp : IDisposable
         _startup?.SetNetworkChecking();
         try
         {
-            var probe = await NetworkDiagnostics.ProbeAsync(_settings.Api.BaseUrl);
+            // 探测目标跟随当前翻译引擎（DeepSeek / Google / 微软 / 当前自定义接口），
+            // 切换模型后不再固定探测 DeepSeek。
+            var probe = await NetworkDiagnostics.ProbeAsync(
+                TranslationProviders.ProbeBaseUrl(_settings));
             Log.Info($"网络探测完成 {clock.ElapsedMilliseconds} ms：{probe.Status}");
             _networkProbe = probe;
             _startup?.SetNetwork(probe);
@@ -379,7 +394,7 @@ public sealed class TrayApp : IDisposable
     /// <summary>托盘菜单「网络诊断…」：立即探测并给出可执行的排查建议。</summary>
     private async Task DiagnoseNetworkAsync()
     {
-        var probe = await RefreshNetworkAsync(notify: false);
+        var probe = await RefreshNetworkAsync(notify: false, force: true);
         if (probe == null)
         {
             Toast(Loc.T("网络诊断失败，请查看日志", "Network diagnostics failed; see the log"), true);
@@ -387,7 +402,10 @@ public sealed class TrayApp : IDisposable
         }
 
         var text = probe.FullText +
-                   "\n\n" + Loc.F("目标接口：{0}", "Endpoint: {0}", _settings.Api.BaseUrl) +
+                   "\n\n" + Loc.F("当前引擎：{0}", "Current engine: {0}",
+                       TranslationProviders.Display(_settings)) +
+                   "\n" + Loc.F("目标接口：{0}", "Endpoint: {0}",
+                       TranslationProviders.ProbeBaseUrl(_settings)) +
                    "\n" + Loc.F("耗时：{0} ms", "Elapsed: {0} ms", probe.ElapsedMs);
         Window? owner = _startup is { IsVisible: true } startup
             ? startup
@@ -448,6 +466,24 @@ public sealed class TrayApp : IDisposable
 
     private bool EnsureApiKey()
     {
+        // 免费翻译模式免 Key，不拦。
+        if (TranslationProviders.IsFree(_settings.Api.Provider)) return true;
+        if (TranslationProviders.IsCustom(_settings.Api.Provider))
+        {
+            var profile = _settings.Api.CurrentCustomApi;
+            if (profile is { IsConfigured: true } &&
+                (profile.IsLocal ||
+                 !string.IsNullOrWhiteSpace(SettingsStore.ReadCustomApiKey(profile))))
+                return true;
+            Toast(profile == null
+                ? Loc.T("还没有自定义 AI 接口，请在设置中添加", "No custom AI API yet; add one in Settings")
+                : Loc.F("自定义接口「{0}」未配置完整，请在设置中补全地址 / 模型 / API Key",
+                    "Custom API \"{0}\" is incomplete; finish its URL / model / API key in Settings",
+                    profile.DisplayName), true);
+            OpenSettings();
+            return false;
+        }
+
         if (!string.IsNullOrWhiteSpace(ApiKey)) return true;
         Toast(Loc.T("尚未配置 DeepSeek API Key，请在设置中填写", "No DeepSeek API key yet; add one in Settings"), true);
         OpenSettings();
@@ -503,6 +539,30 @@ public sealed class TrayApp : IDisposable
         if (now - lastTick < DuplicatePressWindowMs) return true;
         lastTick = now;
         return false;
+    }
+
+    /// <summary>切换引擎（托盘菜单，或用户自行绑定的切换引擎热键，默认不绑定）：DeepSeek → Google 免费 → 微软免费 → 自定义 AI 循环，立即保存并气泡提示。</summary>
+    private void EngineHotkey()
+    {
+        if (IsDuplicatePress(ref _lastEngineFireTick)) return;
+
+        // 自定义档只在当前选中的接口真正可用（地址/模型齐全且有 Key，本地接口可无 Key）时
+        // 才进入循环，避免切到一个空 Key 的接口上按 F8 才报错。
+        var currentCustom = _settings.Api.CurrentCustomApi;
+        bool customUsable = currentCustom is { IsConfigured: true } &&
+                            (currentCustom.IsLocal ||
+                             !string.IsNullOrWhiteSpace(SettingsStore.ReadCustomApiKey(currentCustom)));
+        _settings.Api.Provider = TranslationProviders.Next(_settings.Api.Provider,
+            hasCustom: customUsable);
+        SettingsStore.Save(_settings);
+        _settingsWindow?.SyncProviderFrom(_settings);
+        _inputWindow?.SyncProviderFrom(_settings);
+        _startup?.Refresh(_settings);
+        RebuildTray();
+        Log.Info("切换翻译引擎: " + TranslationProviders.Display(_settings));
+        Toast(Loc.F("已切换：{0}", "Switched to: {0}",
+            TranslationProviders.Display(_settings)), false);
+        _ = RefreshNetworkAsync(notify: false, force: true);
     }
 
     /// <summary>重新选区热键（默认未绑定）：打开选区窗口；不依赖 API Key。</summary>
@@ -585,7 +645,7 @@ public sealed class TrayApp : IDisposable
         if (r.Ok)
         {
             var status = _settings.Behavior.ShowLatency
-                ? $"{r.ElapsedMs} ms · {_settings.Api.Model}"
+                ? $"{r.ElapsedMs} ms · {TranslationProviders.EngineLabel(_settings)}"
                 : null;
             _overlay.UpdateText(r.Text, status);
             Log.Info($"翻译成功 {r.ElapsedMs}ms, {r.Text.Length} 字");
@@ -656,7 +716,8 @@ public sealed class TrayApp : IDisposable
                 _settings.Behavior.ShowStartupWindow = v;
                 SettingsStore.Save(_settings);
             },
-            onSwitchInputStyle: SwitchInputStyle);
+            onSwitchInputStyle: SwitchInputStyle,
+            onSwitchProvider: SwitchProvider);
         _startup.Closed += (_, _) => _startup = null;
         _startup.Show();
         _startup.Activate();
@@ -712,6 +773,19 @@ public sealed class TrayApp : IDisposable
         Log.Info("切换 F9 语言预设: " + InputStylePresets.Resolve(normalized).DisplayName);
     }
 
+
+    private void SwitchProvider(string code)
+    {
+        _settings.Api.Provider = TranslationProviders.Normalize(code);
+        SettingsStore.Save(_settings);
+        _settingsWindow?.SyncProviderFrom(_settings);
+        _inputWindow?.SyncProviderFrom(_settings);
+        _startup?.Refresh(_settings);
+        RebuildTray();
+        Toast(Loc.F("已切换：{0}", "Switched to: {0}", TranslationProviders.Display(_settings)), false);
+        _ = RefreshNetworkAsync(notify: false, force: true);
+    }
+
     private void OpenGlossary()
     {
         Window? owner = _startup is { IsVisible: true } startup
@@ -740,6 +814,7 @@ public sealed class TrayApp : IDisposable
                 StringComparison.Ordinal);
             _settings = updated;
             _inputWindow?.SyncInputStyleFrom(_settings);
+            _inputWindow?.SyncProviderFrom(_settings);
             ApplyHotkeys(notify: true);
             if (languageChanged) ApplyLanguage();
             else
@@ -747,6 +822,8 @@ public sealed class TrayApp : IDisposable
                 RebuildTray();
                 _startup?.Refresh(_settings);
             }
+
+            _ = RefreshNetworkAsync(notify: false, force: true);
 
             // 刚在设置里开启「检查更新」且还没有结果时，补一次检查；
             // 关闭自动检查时清掉本次运行的缓存结果，启动页改为显示「自动检查已关闭」。
@@ -759,7 +836,21 @@ public sealed class TrayApp : IDisposable
                 _updateProbe = null;
                 _startup?.SetUpdate(new UpdateProbe { Status = UpdateStatus.Unknown });
             }
-        }, RestartAsAdmin);
+        }, RestartAsAdmin, api =>
+        {
+            // API 区单独保存（保存按钮 / 新增 / 切换 / 删除接口 / 关窗口时触发）：
+            // 只合并 DeepSeek 配置与自定义接口列表，保留当前正在用的翻译引擎，
+            // 立即落盘，避免之后切换引擎等保存动作把新接口覆盖掉。
+            var provider = _settings.Api.Provider;
+            _settings.Api = api;
+            _settings.Api.Provider = provider;
+            _settings.Normalize();
+            SettingsStore.Save(_settings);
+            _inputWindow?.SyncProviderFrom(_settings);
+            RebuildTray();
+            _startup?.Refresh(_settings);
+            _ = RefreshNetworkAsync(notify: false, force: true);
+        });
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
         _settingsWindow.Activate();

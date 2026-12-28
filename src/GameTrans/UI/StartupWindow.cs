@@ -14,6 +14,7 @@ public sealed class StartupWindow : Window
     private readonly Action _onOpenSettings;
     private readonly Action<string> _onSwitchGame;
     private readonly Action<string>? _onSwitchInputStyle;
+    private readonly Action<string>? _onSwitchProvider;
     private readonly Action _onCheckUpdates;
     private readonly Action<bool> _onShowOnStartupChanged;
 
@@ -31,6 +32,7 @@ public sealed class StartupWindow : Window
     private readonly StackPanel _updateLinks;
     private readonly DropDown _gameDrop;
     private readonly DropDown _inputStyleDrop;
+    private readonly DropDown _providerDrop;
     private readonly TextBlock _inputStyleHint;
     private readonly CheckBox _showOnStartup;
     private readonly Border _adminWarning;
@@ -40,11 +42,13 @@ public sealed class StartupWindow : Window
 
     public StartupWindow(AppSettings s, Action<string> onSwitchGame, Action onCheckUpdates,
         Action onPickRegion, Action onOpenGlossary, Action onOpenSettings,
-        Action<bool> onShowOnStartupChanged, Action<string>? onSwitchInputStyle = null)
+        Action<bool> onShowOnStartupChanged, Action<string>? onSwitchInputStyle = null,
+        Action<string>? onSwitchProvider = null)
     {
         _s = s;
         _onSwitchGame = onSwitchGame;
         _onSwitchInputStyle = onSwitchInputStyle;
+        _onSwitchProvider = onSwitchProvider;
         _onCheckUpdates = onCheckUpdates;
         _onPickRegion = onPickRegion;
         _onOpenGlossary = onOpenGlossary;
@@ -83,6 +87,16 @@ public sealed class StartupWindow : Window
         _inputStyleHint = Theme.L("", 12, Theme.Sub);
         _inputStyleHint.Margin = new Thickness(0, 2, 0, 0);
         RefreshInputStyleHint();
+
+        var providerLabels = TranslationProviders.All
+            .Select(code => TranslationProviders.Display(code)).ToArray();
+        _providerDrop = new DropDown(providerLabels,
+            TranslationProviders.Display(s.Api.Provider), v =>
+            {
+                int index = Array.IndexOf(providerLabels, v);
+                if (index < 0 || index >= TranslationProviders.All.Length) return;
+                _onSwitchProvider?.Invoke(TranslationProviders.All[index]);
+            }, 220);
 
         _updateValue = Theme.L("", 13, Theme.Text, true);
         _updateHint = Theme.L("", 12, Theme.Sub);
@@ -156,6 +170,8 @@ public sealed class StartupWindow : Window
             StatusRow(Loc.T("语言预设", "Input style"), _inputStyleDrop),
             _inputStyleHint,
             new Border { Height = 8 },
+            StatusRow(Loc.T("翻译引擎", "Engine"), _providerDrop),
+            new Border { Height = 8 },
             StatusRow(Loc.T("模型接口", "Model API"), _apiValue),
             _apiHint,
             new Border { Height = 8 },
@@ -173,8 +189,8 @@ public sealed class StartupWindow : Window
             _updateLinks);
 
         var steps = Theme.Card(Loc.T("开始使用", "Getting started"),
-            Theme.L(Loc.T("1. 在设置中配置 DeepSeek API Key（仅需一次）",
-                "1. Add your DeepSeek API key in Settings (once)"), 12, Theme.Sub),
+            Theme.L(Loc.T("1. 在设置中选择翻译引擎并配置接口（Google / 微软免费翻译免 Key；DeepSeek / 自定义 AI 需填 API Key）",
+                "1. Pick an engine and configure it in Settings (Google / Microsoft free modes need no key; DeepSeek / Custom AI need an API key)"), 12, Theme.Sub),
             Theme.L(Loc.T("2. 框选游戏内聊天或字幕区域，作为识别范围",
                 "2. Select the in-game chat or subtitle area as the capture region"), 12, Theme.Sub),
             Theme.L(Loc.T("3. 游戏中按 F8 翻译画面；按 F9 翻译输入文本",
@@ -302,22 +318,64 @@ public sealed class StartupWindow : Window
         _inputStyleDrop.SetItems(InputStylePresets.All.Select(p => p.DisplayName).ToArray(),
             InputStylePresets.Resolve(s.Prompt.InputStyle).DisplayName);
         RefreshInputStyleHint();
+        _providerDrop.SetItems(
+            TranslationProviders.All.Select(code => TranslationProviders.Display(code)).ToArray(),
+            TranslationProviders.Display(s.Api.Provider));
 
-        bool hasKey = !string.IsNullOrEmpty(s.Api.ApiKeyProtected);
-        var site = ApiSites.Resolve(s.Api.Site);
-        _apiValue.Text = hasKey
-            ? Loc.F("已配置（{0} · {1}）", "Configured ({0} · {1})", s.Api.Model, site.Display)
-            : Loc.T("未配置", "Not configured");
-        _apiValue.Foreground = hasKey ? new SolidColorBrush(Color.FromRgb(0x8B, 0xE0, 0x9E))
+        // 模型接口行跟随当前引擎：免费模式免 Key，自定义显示当前接口，DeepSeek 显示模型与站点。
+        bool apiReady;
+        string apiText;
+        string apiHint;
+        if (TranslationProviders.IsFree(s.Api.Provider))
+        {
+            apiReady = true;
+            apiText = Loc.F("已就绪（{0}，免 Key）", "Ready ({0}, no key needed)",
+                TranslationProviders.Display(s.Api.Provider));
+            apiHint = Loc.T("画面翻译先用 Windows OCR 认字再翻译；可在上方切换引擎",
+                "Screen translation recognizes text with Windows OCR first; switch engines above");
+        }
+        else if (TranslationProviders.IsCustom(s.Api.Provider))
+        {
+            var profile = s.Api.CurrentCustomApi;
+            apiReady = profile is { IsConfigured: true } &&
+                       (profile.IsLocal || !string.IsNullOrEmpty(profile.ApiKeyProtected));
+            apiText = profile == null
+                ? Loc.T("未配置（还没有自定义接口）", "Not configured (no custom API yet)")
+                : apiReady
+                    ? Loc.F("已配置（{0} · {1}）", "Configured ({0} · {1})",
+                        profile.DisplayName, profile.Model)
+                    : Loc.F("未配置完整（{0}）", "Incomplete ({0})", profile.DisplayName);
+            apiHint = apiReady
+                ? Loc.F("目标语言 {0}；F9 输入翻译 {1} → {2}",
+                    "Target language {0}; F9 input translation {1} → {2}",
+                    Languages.Display(s.Prompt.TargetLanguage),
+                    Languages.Display(s.Prompt.InputSourceLanguage),
+                    Languages.Display(s.Prompt.InputTargetLanguage))
+                : Loc.T("请在「设置 → 模型接口 → 自定义 AI 接口」中补全地址 / 模型 / API Key",
+                    "Finish the URL / model / API key under Settings → Model API → Custom AI APIs");
+        }
+        else
+        {
+            bool hasKey = !string.IsNullOrEmpty(s.Api.ApiKeyProtected);
+            var site = ApiSites.Resolve(s.Api.Site);
+            apiReady = hasKey;
+            apiText = hasKey
+                ? Loc.F("已配置（{0} · {1}）", "Configured ({0} · {1})", s.Api.Model, site.Display)
+                : Loc.T("未配置", "Not configured");
+            apiHint = hasKey
+                ? Loc.F("目标语言 {0}；F9 输入翻译 {1} → {2}",
+                    "Target language {0}; F9 input translation {1} → {2}",
+                    Languages.Display(s.Prompt.TargetLanguage),
+                    Languages.Display(s.Prompt.InputSourceLanguage),
+                    Languages.Display(s.Prompt.InputTargetLanguage))
+                : Loc.T("尚未配置，请在「设置」中填写 DeepSeek API Key",
+                    "Not configured yet. Add your DeepSeek API key in Settings.");
+        }
+
+        _apiValue.Text = apiText;
+        _apiValue.Foreground = apiReady ? new SolidColorBrush(Color.FromRgb(0x8B, 0xE0, 0x9E))
             : new SolidColorBrush(Color.FromRgb(0xFF, 0xC1, 0x66));
-        _apiHint.Text = hasKey
-            ? Loc.F("目标语言 {0}；F9 输入翻译 {1} → {2}",
-                "Target language {0}; F9 input translation {1} → {2}",
-                Languages.Display(s.Prompt.TargetLanguage),
-                Languages.Display(s.Prompt.InputSourceLanguage),
-                Languages.Display(s.Prompt.InputTargetLanguage))
-            : Loc.T("尚未配置，请在「设置」中填写 DeepSeek API Key",
-                "Not configured yet. Add your DeepSeek API key in Settings.");
+        _apiHint.Text = apiHint;
 
         bool hasRegion = s.Region.IsUsable;
         _regionValue.Text = hasRegion
@@ -332,6 +390,9 @@ public sealed class StartupWindow : Window
             s.Hotkeys.TranslateText, s.Hotkeys.InputText) +
             (s.Hotkeys.RegionVk != 0
                 ? Loc.F(" / {0} 重新选区", " / {0} select region", s.Hotkeys.RegionText)
+                : "") +
+            (s.Hotkeys.EngineVk != 0
+                ? Loc.F(" / {0} 切换引擎", " / {0} switch engine", s.Hotkeys.EngineText)
                 : "");
 
         int n = s.Glossary?.Count(g => !string.IsNullOrWhiteSpace(g.Term)) ?? 0;
@@ -514,6 +575,12 @@ public sealed class StartupWindow : Window
             throw new InvalidOperationException("找不到语言预设选项: " + code);
         buttons[index].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
+
+    /// <summary>自检用：当前翻译引擎代码。</summary>
+    internal string ProviderForTest => _s.Api.Provider;
+
+    /// <summary>自检用：翻译引擎下拉框当前显示文本。</summary>
+    internal string ProviderDropValueForTest => _providerDrop.Value;
 
     public void ShowAgain()
     {

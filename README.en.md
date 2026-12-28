@@ -45,6 +45,8 @@ Press `F8` to capture a chosen screen region, let DeepSeek's vision model read a
 
 - **Screen translation `F8`**: drag to select text on a frozen full-screen screenshot, with multi-monitor and mixed-DPI support; each target game keeps its own region. Press again to hide the overlay.
 - **Input translation `F9`**: opens a box anchored to the region's top-left corner, translates in its own direction and copies the result to the clipboard; optionally types it into the game.
+- **Four translation engines**: DeepSeek AI (reads the screenshot, API key required) / Google Translate (free) / Microsoft Translator (free) — the free modes need no key and recognize screen text with Windows OCR first (OCR language pack required; Google also needs a reachable proxy) — plus Custom AI (any OpenAI-compatible API, several can be saved). Pick one under Settings → Model API or on the startup page, or switch from the tray menu, with a toast showing the current engine; for in-game cycling, bind a Switch-engine hotkey yourself under Settings → Hotkeys & capture region (unbound by default).
+- **Custom AI APIs**: Settings → Model API → Custom AI APIs saves multiple OpenAI-compatible endpoints (name / Base URL / API key / model; add, edit, delete, select to use), with one-click templates for Gemini, Qwen, GLM, OpenRouter and local Ollama (bring your own key; keys are DPAPI-encrypted). F8 screen translation needs a vision model that accepts images, and a clear message is shown when the model cannot; local APIs such as Ollama may skip the key. Remote custom APIs must use an `https://` URL (loopback such as `http://localhost` excepted) so the API key never travels in plain text. Network diagnostics and the startup-page network status probe the current engine.
 - **Language presets (F9 only)**: Natural (default) / Pro player / Aggressive. Pick one in Settings or on the startup page; the F9 window shows the current style and lets you cycle with the `Num4` and `Num6` keys on the numeric keypad. F8 screen translation never reads this preset and keeps its original tone rules.
 - **Overlay styling**: background, font, colors, border, corner radius and alignment are adjustable; extends downward by default, or sits on any of four sides and flips when space runs out.
 - **Languages & game profiles**: source language can be auto-detected, with Chinese / English / Korean / Japanese / Russian supported; each target game saves its own region and glossary, and switching games switches the whole profile.
@@ -100,7 +102,7 @@ Shown above: Startup, in-game translation (a real overlay sample and the F9 inpu
 
 ### Hotkeys
 
-- Entry: Settings → **Hotkeys & capture region**. Click **Translate hotkey**, **Input hotkey** or **Select-region hotkey**, then press the desired combination to record it; press `Esc` to cancel. Translate / input default to `F8` / `F9`; select-region is unbound by default and can be cleared again.
+- Entry: Settings → **Hotkeys & capture region**. Click **Translate hotkey**, **Input hotkey**, **Select-region hotkey** or **Switch-engine hotkey**, then press the desired combination to record it; press `Esc` to cancel. Translate / input default to `F8` / `F9`; select-region and switch-engine are unbound by default and can be cleared again. Switch-engine cycles DeepSeek AI → Google Translate (free) → Microsoft Translator (free) → Custom AI (the selected API; skipped when none is saved), shows a toast with the current engine, saves immediately, and is also available from the tray menu.
 - Supported keys include letters, digits, F-keys, arrow keys, `Home` / `End`, and the mouse middle button, side button 1 and side button 2. Modifiers `Ctrl` / `Alt` / `Shift` / `Win` can be combined, for example `Ctrl+Mouse Side 1`.
 - Keyboard hotkeys are registered with `RegisterHotKey` first, with `GetAsyncKeyState` polling as a fallback, so they still work when registration fails or a game does not deliver the hotkey message; no global keyboard hook is installed. Mouse buttons can only be polled, so if the game also binds the same button, both will respond.
 
@@ -132,7 +134,9 @@ The default config directory is `%APPDATA%\GameTrans\`: `settings.json` stores a
 | Group | Field | Description |
 |---|---|---|
 | `ui` | `language` | UI language: `zh` / `en`, default `zh` |
-| `api` | `site` | Target API: `cn` China / `intl` International; missing or invalid values follow the UI language |
+| `api` | `provider` | Engine: `deepseek` DeepSeek AI (default) / `google` Google (free) / `microsoft` Microsoft (free) / `custom` Custom AI; missing or invalid values fall back to `deepseek` |
+| | `customApis` · `customApiId` | Saved custom AI APIs (`id` / `name` / `baseUrl` / `model` / `apiKeyProtected`, key DPAPI-encrypted) and the selected API's `id` |
+| | `site` | Target API: `cn` China / `intl` International; missing or invalid values follow the UI language |
 | | `baseUrl` · `model` | Endpoint defaults to `https://api.deepseek.com` (custom gateways allowed); model defaults to `deepseek-flash` |
 | | `apiKeyProtected` | DPAPI-encrypted API key, written by the app; never store plain text here |
 | | `screenshotDetail` · `maxTokens` · `temperature` · `timeoutSeconds` | `screenshotDetail` defaults to `auto` (currently equivalent to `original`): `high` / `original` keep image detail, `low` downscales to 512×512; the old `detail` field is ignored; defaults `2048` / `0.2` / `90` for the rest |
@@ -148,7 +152,7 @@ The default config directory is `%APPDATA%\GameTrans\`: `settings.json` stores a
 | | `showStatus` · `textShadow` · `autoScaleFont` / `minFontSize` | Latency status, text shadow, font auto-scaling and lower bound |
 | | `overflowMode` · `placement` | `expand` downward / `shrink` to fit; `placement` is `overlay` cover (default) / `above` / `below` / `left` / `right`; flips when a side lacks room and falls back to covering when neither fits |
 | | `clickThrough` · `excludeFromCapture` | Click-through; exclude the overlay from screenshots / recordings, default `true`. When on, NVIDIA Instant Replay is stopped; set it to `false` if you record with NVIDIA |
-| `hotkeys` | `translateVk` / `translateMods` · `inputVk` / `inputMods` · `regionVk` / `regionMods` | Screen translation defaults to `F8` (`0x77`), input translation to `F9` (`0x78`), select-region to `0` (unbound); mouse middle / side1 / side2 are `0x04` / `0x05` / `0x06` |
+| `hotkeys` | `translateVk` / `translateMods` · `inputVk` / `inputMods` · `regionVk` / `regionMods` · `engineVk` / `engineMods` | Screen translation defaults to `F8` (`0x77`), input translation to `F9` (`0x78`), switch-engine and select-region to `0` (unbound); mouse middle / side1 / side2 are `0x04` / `0x05` / `0x06` |
 | `behavior` | `showStartupWindow` / `inputOpacity` · `checkUpdates` · `showLatency` / `copyInputResult` / `simulateInput` | Startup window (default `true`) and input opacity; automatic update checks default `false`; latency display and auto-copy default `true`, simulated input defaults to `false` |
 
 > Since 1.8.0, capture regions and glossaries live in `games.list[]`; top-level `region` and `prompt.gameName` / `prompt.glossary` are no longer written. Upgrades migrate automatically: a custom game title becomes a profile with the same name, while the old default title or an empty name is folded into **General**; the first save writes the new format. Legacy language names from 1.2.x and earlier are also normalized to language codes automatically.

@@ -264,7 +264,7 @@ public sealed class InputWindow : Window
 
         _status.Foreground = Theme.Sub;
         _status.Text = Loc.F("Enter 翻译　·　Esc 关闭　·　{0}",
-            "Enter to translate  ·  Esc to close  ·  {0}", _settings.Api.Model);
+            "Enter to translate  ·  Esc to close  ·  {0}", TranslationProviders.EngineLabel(_settings));
     }
 
     /// <summary>刷新 F9 窗口顶部显示的语言风格标签。</summary>
@@ -412,6 +412,15 @@ public sealed class InputWindow : Window
     {
         _settings.Prompt.InputStyle = InputStylePresets.Normalize(live.Prompt.InputStyle);
         RefreshStyleText();
+    }
+
+    /// <summary>热键 / 设置切换翻译引擎后同步底部状态显示的引擎名。</summary>
+    internal void SyncProviderFrom(AppSettings live)
+    {
+        _settings.Api.Provider = TranslationProviders.Normalize(live.Api.Provider);
+        _settings.Api.CustomApis = live.Api.CustomApis.Select(p => p.Clone()).ToList();
+        _settings.Api.CustomApiId = live.Api.CustomApiId;
+        SetHintStatus();
     }
 
     /// <summary>自检钩子：窗口顶部风格标签文本。</summary>

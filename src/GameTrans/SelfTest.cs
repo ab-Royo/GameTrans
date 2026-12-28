@@ -42,6 +42,7 @@ internal static class SelfTest
             }
         }
 
+
         Step("配置默认值与夹紧", () =>
         {
             var s = new AppSettings();
@@ -779,6 +780,97 @@ internal static class SelfTest
             }
         });
 
+        Step("设置页模板不覆盖已保存接口", () =>
+        {
+            try
+            {
+                Loc.SetLanguage(Loc.Chinese);
+                var s = new AppSettings();
+                var zhipu = CustomAiTemplates.CreateProfile(
+                    CustomAiTemplates.All.First(tpl => tpl.Name == "智谱"));
+                s.Api.CustomApis.Add(zhipu);
+                s.Api.CustomApiId = zhipu.Id;
+                s.Normalize();
+                ApiOptions? persisted = null;
+                var w = new SettingsWindow(s, _ => { }, null, api => persisted = api);
+                // 粘贴 Key 后新增接口：智谱和它的 Key 必须立即落盘存在，不因新增而消失。
+                w.SetCustomKeyForTest("test-key-not-real");
+                w.ApplyCustomTemplateForTest("Gemini");
+                if (persisted == null || persisted.CustomApis.Count != 2 ||
+                    persisted.CustomApis[0].Name != "智谱" ||
+                    string.IsNullOrEmpty(persisted.CustomApis[0].ApiKeyProtected))
+                    throw new Exception("新增接口后已保存接口或其 Key 消失");
+                var profiles = w.CustomProfilesForTest;
+                if (profiles.Length != 2 || !profiles[0].StartsWith("智谱|", StringComparison.Ordinal) ||
+                    !profiles[1].StartsWith("Gemini|", StringComparison.Ordinal))
+                    throw new Exception("套模板覆盖了已保存接口: " + string.Join(",", profiles));
+                // 再套一次智谱模板应切换到已有接口，不新增、不覆盖。
+                w.ApplyCustomTemplateForTest("智谱");
+                if (w.CustomProfilesForTest.Length != 2)
+                    throw new Exception("重复套模板新增了重复接口");
+                if (persisted == null || persisted.CustomApis.Count != 2 ||
+                    string.IsNullOrEmpty(persisted.CustomApis[0].ApiKeyProtected))
+                    throw new Exception("切换接口后已保存接口或其 Key 消失");
+                w.Close();
+            }
+            finally
+            {
+                Loc.SetLanguage(Loc.Chinese);
+            }
+        });
+
+        Step("切换引擎热键默认未绑定 / 自定义接口强制 HTTPS / 诊断跟随引擎", () =>
+        {
+            // 作者意见：切换引擎不设默认快捷键，设置项保留、默认为空。
+            var fresh = new AppSettings();
+            fresh.Normalize();
+            if (fresh.Hotkeys.EngineVk != 0 || fresh.Hotkeys.HasEngineHotkey)
+                throw new Exception("切换引擎热键默认应未绑定");
+            // 旧配置（无 engineVk 字段）反序列化后同样未绑定；用户自己绑过则保留。
+            var legacy = SettingsStore.Deserialize("{\"hotkeys\":{}}");
+            if (legacy == null || legacy.Hotkeys.EngineVk != 0)
+                throw new Exception("旧配置切换引擎热键应未绑定");
+            var bound = SettingsStore.Deserialize("{\"hotkeys\":{\"engineVk\":121}}");
+            if (bound == null || bound.Hotkeys.EngineVk != 121)
+                throw new Exception("用户自绑的切换引擎热键应保留");
+
+            // 自定义接口强制 HTTPS，本地回环除外。
+            if (!CustomApiProfile.IsSecureUrl("https://api.example.com/v1"))
+                throw new Exception("https 远程地址应允许");
+            if (CustomApiProfile.IsSecureUrl("http://api.example.com/v1"))
+                throw new Exception("http 远程地址应拒绝（Key 明文外泄）");
+            if (!CustomApiProfile.IsSecureUrl("http://localhost:11434/v1") ||
+                !CustomApiProfile.IsSecureUrl("http://127.0.0.1:11434/v1"))
+                throw new Exception("本地回环 http 应允许");
+            if (CustomApiProfile.IsSecureUrl("") ||
+                CustomApiProfile.IsSecureUrl("api.example.com"))
+                throw new Exception("空/无协议地址应拒绝");
+
+            // 网络诊断目标跟随当前引擎，不再固定 DeepSeek。
+            var diag = new AppSettings();
+            diag.Api.BaseUrl = "https://api.deepseek.com";
+            diag.Api.Provider = TranslationProviders.DeepSeek;
+            if (TranslationProviders.ProbeBaseUrl(diag) != "https://api.deepseek.com")
+                throw new Exception("DeepSeek 诊断目标不对");
+            diag.Api.Provider = TranslationProviders.Google;
+            if (!TranslationProviders.ProbeBaseUrl(diag).Contains("googleapis.com"))
+                throw new Exception("Google 诊断目标应跟随 Google");
+            diag.Api.Provider = TranslationProviders.Microsoft;
+            if (!TranslationProviders.ProbeBaseUrl(diag).Contains("edge.microsoft.com"))
+                throw new Exception("微软诊断目标应跟随微软");
+            var custom = new CustomApiProfile
+            {
+                Name = "示例", BaseUrl = "https://open.bigmodel.cn/api/paas/v4",
+                Model = "glm-4v-flash",
+            };
+            diag.Api.CustomApis.Add(custom);
+            diag.Api.CustomApiId = custom.Id;
+            diag.Api.Provider = TranslationProviders.Custom;
+            diag.Normalize();
+            if (TranslationProviders.ProbeBaseUrl(diag) != custom.BaseUrl)
+                throw new Exception("自定义诊断目标应跟随当前接口");
+        });
+
         Step("语言预设界面：设置页 / 启动页 / F9 窗口", () =>
         {
             try
@@ -1196,7 +1288,9 @@ internal static class SelfTest
                     },
                 },
             };
-            var body = DeepSeekClient.BuildRequestBody(s, Prompts.System(s), userContent);
+            var body = DeepSeekClient.BuildRequestBody(s,
+                new DeepSeekClient.AiTarget(s.Api.BaseUrl, s.Api.Model, "test-key", IsCustom: false),
+                Prompts.System(s), userContent);
 
             var json = JsonSerializer.Serialize(body, AppSettings.JsonOpts);
             File.WriteAllText(Path.Combine(outDir, "request.image.sample.json"), json);
@@ -1222,7 +1316,9 @@ internal static class SelfTest
 
             // 打开思考：只发送 reasoning_effort=high，不携带 thinking。
             s.Api.EnableThinking = true;
-            var thinkingBody = DeepSeekClient.BuildRequestBody(s, Prompts.System(s), userContent);
+            var thinkingBody = DeepSeekClient.BuildRequestBody(s,
+                new DeepSeekClient.AiTarget(s.Api.BaseUrl, s.Api.Model, "test-key", IsCustom: false),
+                Prompts.System(s), userContent);
             var thinkingJson = JsonSerializer.Serialize(thinkingBody, AppSettings.JsonOpts);
             File.WriteAllText(Path.Combine(outDir, "request.image.thinking.sample.json"), thinkingJson);
             using var thinkingNode = JsonDocument.Parse(thinkingJson);
@@ -1230,6 +1326,51 @@ internal static class SelfTest
                 throw new Exception("打开思考时不应发送 thinking");
             var highEffort = thinkingNode.RootElement.GetProperty("reasoning_effort").GetString();
             if (highEffort != "high") throw new Exception($"打开思考时 reasoning_effort 应为 high，实际 {highEffort}");
+
+            // 自定义 AI：请求体用接口自己的模型，且不携带 DeepSeek 专有思考字段。
+            var customBody = DeepSeekClient.BuildRequestBody(s,
+                new DeepSeekClient.AiTarget("https://example.invalid/v1", "custom-vision-model",
+                    "test-key", IsCustom: true),
+                Prompts.System(s), userContent);
+            using var customNode = JsonDocument.Parse(
+                JsonSerializer.Serialize(customBody, AppSettings.JsonOpts));
+            if (customNode.RootElement.GetProperty("model").GetString() != "custom-vision-model")
+                throw new Exception("自定义接口请求体 model 不对");
+            if (customNode.RootElement.TryGetProperty("thinking", out _) ||
+                customNode.RootElement.TryGetProperty("reasoning_effort", out _))
+                throw new Exception("自定义接口不应发送 DeepSeek 思考字段");
+
+            // 引擎循环：有自定义接口时四档循环，没有时跳过自定义。
+            if (TranslationProviders.Next(TranslationProviders.Microsoft, hasCustom: true) !=
+                TranslationProviders.Custom)
+                throw new Exception("引擎循环应包含自定义 AI");
+            if (TranslationProviders.Next(TranslationProviders.Microsoft, hasCustom: false) !=
+                TranslationProviders.DeepSeek)
+                throw new Exception("无自定义接口时引擎循环应跳过自定义档");
+            if (TranslationProviders.Next(TranslationProviders.Custom, hasCustom: true) !=
+                TranslationProviders.DeepSeek)
+                throw new Exception("自定义 AI 之后应回到 DeepSeek");
+            if (TranslationProviders.Normalize("custom") != TranslationProviders.Custom ||
+                TranslationProviders.IsFree("custom"))
+                throw new Exception("custom 引擎归一化异常");
+
+            // 自定义接口配置往返：列表 / 当前选择保留，密文字段原样保留（不出现明文字段）。
+            var cs = new AppSettings();
+            var profile = CustomAiTemplates.CreateProfile(CustomAiTemplates.All[0]);
+            profile.ApiKeyProtected = "FAKE-CIPHERTEXT";
+            cs.Api.CustomApis.Add(profile);
+            cs.Api.CustomApiId = profile.Id;
+            cs.Api.Provider = TranslationProviders.Custom;
+            cs.Normalize();
+            var roundTrip = SettingsStore.Deserialize(
+                JsonSerializer.Serialize(cs, AppSettings.JsonOpts));
+            if (roundTrip?.Api.CurrentCustomApi?.Name != profile.Name ||
+                roundTrip.Api.CurrentCustomApi.ApiKeyProtected != "FAKE-CIPHERTEXT" ||
+                roundTrip.Api.Provider != TranslationProviders.Custom)
+                throw new Exception("自定义接口配置往返异常");
+            if (CustomAiTemplates.All.Length < 5 ||
+                CustomAiTemplates.All.Any(tpl => tpl.BaseUrl.Length == 0 || tpl.Model.Length == 0))
+                throw new Exception("自定义接口模板不完整");
 
             log.AppendLine($"       model={model} 端点 {BuildEndpoint(s.Api.BaseUrl)} " +
                            $"关闭:thinking.type={thinkingType} 打开:reasoning_effort={highEffort}");
