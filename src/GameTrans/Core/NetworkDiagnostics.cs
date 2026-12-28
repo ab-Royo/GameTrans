@@ -32,72 +32,82 @@ public sealed record NetworkProbe(
 }
 
 /// <summary>
-/// 网络连通性诊断（DNS → TCP），不依赖 <see cref="HttpClient"/>，因此能区分
-/// 「域名解析失败」「目标端口不可达」「连接超时」——这些在用户开着网络加速器 /
-/// VPN / 代理时非常常见，而 .NET 默认只会抛出「不知道这样的主机」这类难以理解的系统错误。
+/// 网络连通性诊断：使用与翻译请求相同的 HttpClient / 系统代理栈发送轻量 HTTP HEAD，
+/// 能真实覆盖代理、TLS 与 HTTP 可达性，并区分 DNS、TLS、不可达和超时。
 /// </summary>
 public static class NetworkDiagnostics
 {
-    public const int DefaultTimeoutMs = 5000;
+    public const int DefaultTimeoutMs = 8000;
     public const string DefaultBaseUrl = "https://api.deepseek.com";
 
-    /// <summary>从 Base URL 取主机与端口；解析失败时回落到 DeepSeek 官方端点。</summary>
-    public static (string Host, int Port) Endpoint(string? baseUrl)
+    private static readonly HttpClient Http = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        ConnectTimeout = TimeSpan.FromSeconds(8),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    })
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+    };
+
+    /// <summary>把配置的 Base URL 规范化为探测请求 URI；非法地址回落官方端点。</summary>
+    internal static Uri ProbeUri(string? baseUrl)
     {
         try
         {
             var b = string.IsNullOrWhiteSpace(baseUrl) ? DefaultBaseUrl : baseUrl.Trim();
             if (!b.Contains("://", StringComparison.Ordinal)) b = "https://" + b;
-            var uri = new Uri(b);
-            return (uri.Host, uri.Port);
+            return new Uri(b);
         }
         catch
         {
-            return ("api.deepseek.com", 443);
+            return new Uri(DefaultBaseUrl);
         }
     }
 
-    /// <summary>做一次 DNS 解析 + TCP 连接探测（默认 5 秒超时），不发送任何 HTTP 数据。</summary>
+    /// <summary>从 Base URL 取主机与端口；解析失败时回落到 DeepSeek 官方端点。</summary>
+    public static (string Host, int Port) Endpoint(string? baseUrl)
+    {
+        var uri = ProbeUri(baseUrl);
+        return (uri.Host, uri.Port);
+    }
+
+    /// <summary>通过系统代理发送 HTTP HEAD 探测（默认 8 秒超时），不携带任何 API Key。</summary>
     public static async Task<NetworkProbe> ProbeAsync(string? baseUrl, CancellationToken ct = default,
         int timeoutMs = DefaultTimeoutMs)
     {
-        var (host, port) = Endpoint(baseUrl);
+        var uri = ProbeUri(baseUrl);
+        var host = uri.Host;
+        var port = uri.Port;
         var sw = Stopwatch.StartNew();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(Math.Clamp(timeoutMs, 1000, 30000));
 
         try
         {
-            var addresses = await Dns.GetHostAddressesAsync(host, cts.Token).ConfigureAwait(false);
-            if (addresses.Length == 0)
-                return DnsFailedProbe(host, port, sw, Loc.T("DNS 返回空地址列表", "DNS returned no addresses"));
-
-            // 逐个地址尝试：IPv6 不可用时仍可回落到 IPv4。
-            Exception? lastError = null;
-            foreach (var address in addresses)
+            using var req = new HttpRequestMessage(HttpMethod.Head, uri);
+            req.Headers.UserAgent.ParseAdd("GameTrans-NetworkProbe/2.1.1");
+            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token)
+                .ConfigureAwait(false);
+            int status = (int)resp.StatusCode;
+            if (status == 407)
             {
-                try
-                {
-                    using var tcp = new TcpClient(address.AddressFamily);
-                    await tcp.ConnectAsync(address, port, cts.Token).ConfigureAwait(false);
-                    return new NetworkProbe(NetworkStatus.Ok,
-                        Loc.F("网络正常：{0}:{1} 可连接（{2} ms）", "Network OK: {0}:{1} reachable ({2} ms)",
-                            host, port, sw.ElapsedMilliseconds),
-                        "", host, port, sw.ElapsedMilliseconds);
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    lastError = ex;
-                }
+                return new NetworkProbe(NetworkStatus.Unreachable,
+                    Loc.F("系统代理要求认证（HTTP 407）：无法通过代理访问 {0}:{1}",
+                        "The system proxy requires authentication (HTTP 407): cannot reach {0}:{1} through it.",
+                        host, port),
+                    Loc.T("请在 Windows 设置中检查系统代理配置，或关闭需要认证的代理后重试。",
+                        "Check the Windows proxy settings, or disable the proxy requiring authentication and retry."),
+                    host, port, sw.ElapsedMilliseconds);
             }
 
-            return lastError is SocketException se
-                ? UnreachableProbe(host, port, sw, se)
-                : UnknownProbe(host, port, sw, lastError);
+            // 任何 HTTP 响应都说明代理 / TLS / 目标端点链路可达（401/403/404 仍代表连接正常）。
+            return new NetworkProbe(NetworkStatus.Ok,
+                Loc.F("网络正常：{0}:{1} 可访问（HTTP {2}，{3} ms）",
+                    "Network OK: {0}:{1} reachable (HTTP {2}, {3} ms)",
+                    host, port, status, sw.ElapsedMilliseconds),
+                "", host, port, sw.ElapsedMilliseconds);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -106,9 +116,31 @@ public static class NetworkDiagnostics
         catch (OperationCanceledException)
         {
             return new NetworkProbe(NetworkStatus.Timeout,
-                Loc.F("连接 {0}:{1} 超时（{2} ms）", "Connecting to {0}:{1} timed out after {2} ms",
+                Loc.F("访问 {0}:{1} 超时（{2} ms）", "Request to {0}:{1} timed out after {2} ms",
                     host, port, Math.Clamp(timeoutMs, 1000, 30000)),
                 TimeoutAdvice(host, port), host, port, sw.ElapsedMilliseconds);
+        }
+        catch (HttpRequestException ex)
+        {
+            if (IsNameResolutionFailure(ex))
+                return DnsFailedProbe(host, port, sw, ex.Message);
+            if (ex.HttpRequestError == HttpRequestError.SecureConnectionError ||
+                FindInnerException<AuthenticationException>(ex) != null)
+                return TlsFailedProbe(host, port, sw);
+            if (ex.HttpRequestError == HttpRequestError.ProxyTunnelError)
+            {
+                return new NetworkProbe(NetworkStatus.Unreachable,
+                    Loc.F("无法通过系统代理连接 {0}:{1}：{2}",
+                        "Cannot reach {0}:{1} through the system proxy: {2}", host, port, ex.Message),
+                    Loc.T("请检查系统代理地址、端口和认证设置，或关闭代理后重试。",
+                        "Check the system proxy address, port and authentication, or disable it and retry."),
+                    host, port, sw.ElapsedMilliseconds);
+            }
+
+            var socket = FindSocketException(ex);
+            return socket != null
+                ? UnreachableProbe(host, port, sw, socket)
+                : UnknownProbe(host, port, sw, ex);
         }
         catch (SocketException ex)
         {
@@ -197,6 +229,15 @@ public static class NetworkDiagnostics
         return new NetworkProbe(NetworkStatus.Unreachable, summary, TimeoutAdvice(host, port), host, port,
             sw.ElapsedMilliseconds);
     }
+
+    private static NetworkProbe TlsFailedProbe(string host, int port, Stopwatch sw) =>
+        new(NetworkStatus.TlsFailed,
+            Loc.F("TLS 连接失败：无法与 {0}:{1} 建立安全连接。",
+                "TLS connection failed: cannot establish a secure connection to {0}:{1}.",
+                host, port),
+            Loc.T("加速器 / VPN / 系统代理可能替换了证书或拦截了 TLS，请关闭或切换后重试。",
+                "An accelerator, VPN or system proxy may be intercepting TLS or replacing certificates; disable or switch it and retry."),
+            host, port, sw.ElapsedMilliseconds);
 
     private static NetworkProbe UnknownProbe(string host, int port, Stopwatch sw, Exception? ex) =>
         new(NetworkStatus.Unknown,

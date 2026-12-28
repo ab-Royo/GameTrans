@@ -246,12 +246,15 @@ internal static class Theme
         };
     }
 
-    public static Border Field(string label, UIElement control, double labelWidth = 96)
+    public static Border Field(string label, UIElement control, double labelWidth = 96) =>
+        Field(L(label, 13, Sub), control, labelWidth);
+
+    public static Border Field(TextBlock lb, UIElement control, double labelWidth = 96)
     {
         var g = new Grid { Margin = new Thickness(0, 0, 0, 8) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(labelWidth) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var lb = L(label, 13, Sub);
+        lb.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(lb, 0);
         Grid.SetColumn(control, 1);
         g.Children.Add(lb);

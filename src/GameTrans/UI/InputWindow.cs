@@ -20,20 +20,20 @@ namespace GameTrans.UI;
 ///   · 键盘路由：Esc / Enter 提到窗口级 PreviewKeyDown，不再只挂在输入框上（点了按钮后焦点离开
 ///     输入框，原先 Esc 就失效了）。
 ///   · 点击偏移：窗口改用物理像素 <c>SetWindowPos</c> 定位（与选区窗口同一思路），避免逐显示器
-///     DPI 下 WPF DIP 换算与显示器缩放不一致，出现「看得见、点不到」；状态文字不参与命中测试，
-///     且与按钮分列，避免长文案盖住按钮吞掉点击。
+///     DPI 下 WPF DIP 换算与显示器缩放不一致，出现「看得见、点不到」；状态文字不参与命中测试。
 /// </summary>
 public sealed class InputWindow : Window
 {
     private readonly AppSettings _settings;
     private readonly DeepSeekClient _client;
-    private readonly string _apiKey;
+    private string _apiKey;
     private readonly RegionPx _region;
 
     private readonly TextBox _input;
     private readonly TextBlock _status;
+    private readonly TextBlock _directionText;
     private readonly TextBlock _styleText;
-    private readonly Button _sendBtn;
+    private readonly TextBlock _engineText;
     private readonly Action<int>? _suspendHotkeys;
     private readonly Action<string>? _onStyleChanged;
     private string _lastSource = "";
@@ -95,11 +95,22 @@ public sealed class InputWindow : Window
             FontSize = 12,
             Foreground = Theme.Sub,
             VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.None,
+            TextWrapping = TextWrapping.Wrap,
+            // 状态栏只是展示，不参与命中测试；换行后的高度由 FitToContent 重新测量。
+            IsHitTestVisible = false,
+            Margin = new Thickness(0, 0, 0, 2),
+        };
+
+        _directionText = new TextBlock
+        {
+            FontFamily = Theme.Font,
+            FontSize = 12,
+            Foreground = Theme.Sub,
+            VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
-            // 状态栏只是展示，不参与命中测试：否则长文案会盖住右侧按钮、吞掉关闭点击
             IsHitTestVisible = false,
-            Margin = new Thickness(0, 0, 12, 0),
         };
 
         _styleText = new TextBlock
@@ -111,29 +122,33 @@ public sealed class InputWindow : Window
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
             IsHitTestVisible = false,
-            Margin = new Thickness(0, 0, 0, 6),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(8, 0, 0, 0),
+        };
+
+        _engineText = new TextBlock
+        {
+            FontFamily = Theme.Font,
+            FontSize = 12,
+            Foreground = Theme.Sub,
+            TextTrimming = TextTrimming.None,
+            TextWrapping = TextWrapping.Wrap,
+            IsHitTestVisible = false,
         };
         RefreshStyleText();
 
-        _sendBtn = Theme.Btn(Loc.T("翻译", "Translate"), () => _ = TranslateAsync(), true);
-        var closeBtn = Theme.Btn(Loc.T("关闭", "Close"), Close);
+        // 顶部只放翻译方向和语言风格；底部第一行是 Enter / Esc 提示，第二行是引擎名称。
+        var topRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_directionText, 0);
+        Grid.SetColumn(_styleText, 1);
+        topRow.Children.Add(_directionText);
+        topRow.Children.Add(_styleText);
 
-        var buttons = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { closeBtn, _sendBtn },
-        };
-
-        // 状态文字与按钮各占一列，互不重叠
-        var footer = new Grid { Margin = new Thickness(0, 8, 0, 0) };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(_status, 0);
-        Grid.SetColumn(buttons, 1);
+        var footer = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 8, 0, 0) };
         footer.Children.Add(_status);
-        footer.Children.Add(buttons);
+        footer.Children.Add(_engineText);
 
         var card = new Border
         {
@@ -155,17 +170,7 @@ public sealed class InputWindow : Window
                 Orientation = Orientation.Vertical,
                 Children =
                 {
-                    new TextBlock
-                    {
-                        Text = Loc.F("输入文本　{0} → {1}", "Input text  {0} → {1}",
-                            Languages.Display(_settings.Prompt.InputSourceLanguage),
-                            Languages.Display(_settings.Prompt.InputTargetLanguage)),
-                        FontFamily = Theme.Font,
-                        FontSize = 12,
-                        Foreground = Theme.Sub,
-                        Margin = new Thickness(0, 0, 0, 4),
-                    },
-                    _styleText,
+                    topRow,
                     _input,
                     footer,
                 },
@@ -173,6 +178,7 @@ public sealed class InputWindow : Window
         };
 
         Content = card;
+        SetHintStatus();
 
         Loaded += OnLoaded;
         // 跨屏/改缩放时重新按物理像素摆放
@@ -254,25 +260,60 @@ public sealed class InputWindow : Window
 
     private void SetHintStatus()
     {
+        var engine = TranslationProviders.Display(_settings);
         if (_settings.Behavior.SimulateInput && !AdminHelper.IsElevated)
         {
             _status.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xC1, 0x66));
-            _status.Text = Loc.T("模拟输入需管理员权限，可能被游戏拦截　·　Enter 翻译　·　Esc 关闭",
-                "Simulated input needs admin rights and may be blocked  ·  Enter to translate  ·  Esc to close");
+            _status.Text = Loc.T("Enter 翻译　·　ESC 关闭", "Enter to translate  ·  Esc to close");
+            _engineText.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xC1, 0x66));
+            _engineText.Text = engine + Loc.T("　·　模拟输入需管理员权限，可能被游戏拦截",
+                "  ·  Simulated input needs admin rights and may be blocked");
+            FitToContent();
             return;
         }
 
         _status.Foreground = Theme.Sub;
-        _status.Text = Loc.F("Enter 翻译　·　Esc 关闭　·　{0}",
-            "Enter to translate  ·  Esc to close  ·  {0}", _settings.Api.Model);
+        _status.Text = Loc.T("Enter 翻译　·　ESC 关闭", "Enter to translate  ·  Esc to close");
+        _engineText.Foreground = Theme.Sub;
+        _engineText.Text = engine;
+        FitToContent();
     }
 
-    /// <summary>刷新 F9 窗口顶部显示的语言风格标签。</summary>
+    /// <summary>刷新顶部方向 / 语言风格和底部引擎名称。</summary>
     private void RefreshStyleText()
     {
+        _directionText.Text = Loc.F("{0} ➡️ {1}", "{0} ➡️ {1}",
+            Languages.Display(_settings.Prompt.InputSourceLanguage),
+            Languages.Display(_settings.Prompt.InputTargetLanguage));
         var preset = InputStylePresets.Resolve(_settings.Prompt.InputStyle);
-        _styleText.Text = Loc.F("语言风格：{0}　·　数字键盘的 Num4 和 Num6 两个按键切换",
-            "Style: {0}  ·  Numpad Num4 / Num6 to switch", preset.DisplayName);
+        if (TranslationProviders.IsFree(_settings.Api.Provider))
+        {
+            _styleText.Foreground = Theme.Sub;
+            _styleText.Text = Loc.T("语言风格：不可用（免费翻译）", "Style: unavailable (free)");
+            _styleText.ToolTip = Loc.T("免费翻译不支持语言风格", "Free translators do not support language styles");
+        }
+        else
+        {
+            _styleText.Foreground = Theme.Accent;
+            _styleText.Text = Loc.F("语言风格：{0}", "Style: {0}", preset.DisplayName);
+            _styleText.ToolTip = Loc.T("按数字键盘的 Num4 / Num6 切换", "Press Num4 / Num6 on the numeric keypad to switch");
+        }
+
+        _engineText.Text = TranslationProviders.Display(_settings);
+    }
+
+    private void SetStatus(string text, Brush foreground)
+    {
+        _status.Foreground = foreground;
+        _status.Text = text;
+        FitToContent();
+    }
+
+    /// <summary>状态提示由单行变多行后重新测量窗口高度，避免绿色提示被裁掉。</summary>
+    private void FitToContent()
+    {
+        if (_closing) return;
+        Dispatcher.BeginInvoke(new Action(PlaceWindow), DispatcherPriority.Loaded);
     }
 
     /// <summary>让输入窗真正拿到前台键盘焦点；游戏持前台锁时短时重试（用户切走后立即停止）。</summary>
@@ -365,6 +406,7 @@ public sealed class InputWindow : Window
     /// </summary>
     internal bool TrySwitchStyleByKey(Key key, ModifierKeys modifiers)
     {
+        if (!TranslationProviders.SupportsPromptFeatures(_settings.Api.Provider)) return false;
         if (modifiers != ModifierKeys.None) return false;
         if (key == Key.NumPad4)
         {
@@ -384,6 +426,7 @@ public sealed class InputWindow : Window
     private void SwitchInputStyle(int delta)
     {
         if (_busy || _closing) return;
+        if (!TranslationProviders.SupportsPromptFeatures(_settings.Api.Provider)) return;
         var next = InputStylePresets.Next(_settings.Prompt.InputStyle, delta);
         _settings.Prompt.InputStyle = next;
         var preset = InputStylePresets.Resolve(next);
@@ -395,9 +438,8 @@ public sealed class InputWindow : Window
             _input.Text = _lastSource;
             _input.CaretIndex = _lastSource.Length;
             _hasResult = false;
-            _status.Foreground = Theme.Sub;
-            _status.Text = Loc.F("已切换语言风格：{0}，按 Enter 重新翻译",
-                "Style switched to {0}; press Enter to translate again", preset.DisplayName);
+            SetStatus(Loc.F("已切换语言风格：{0}，按 Enter 重新翻译",
+                "Style switched to {0}; press Enter to translate again", preset.DisplayName), Theme.Sub);
         }
         else
         {
@@ -414,8 +456,51 @@ public sealed class InputWindow : Window
         RefreshStyleText();
     }
 
+    /// <summary>设置页保存后同步完整 API 与 F9 相关配置，避免 F9 继续使用旧 Key / 旧接口。</summary>
+    internal void SyncProviderFrom(AppSettings live)
+    {
+        _settings.Api.Provider = TranslationProviders.Normalize(live.Api.Provider);
+        _settings.Api.Site = live.Api.Site;
+        _settings.Api.BaseUrl = live.Api.BaseUrl;
+        _settings.Api.ApiKeyProtected = live.Api.ApiKeyProtected;
+        _settings.Api.Model = live.Api.Model;
+        _settings.Api.ScreenshotDetail = live.Api.ScreenshotDetail;
+        _settings.Api.MaxTokens = live.Api.MaxTokens;
+        _settings.Api.Temperature = live.Api.Temperature;
+        _settings.Api.TimeoutSeconds = live.Api.TimeoutSeconds;
+        _settings.Api.EnableThinking = live.Api.EnableThinking;
+        _settings.Api.CustomApis = live.Api.CustomApis.Select(p => p.Clone()).ToList();
+        _settings.Api.CustomApiId = live.Api.CustomApiId;
+        _settings.Prompt.InputSourceLanguage = live.Prompt.InputSourceLanguage;
+        _settings.Prompt.InputTargetLanguage = live.Prompt.InputTargetLanguage;
+        _settings.Prompt.InputStyle = InputStylePresets.Normalize(live.Prompt.InputStyle);
+        _settings.Prompt.OutputMode = live.Prompt.OutputMode;
+        _settings.Prompt.ExtraInstruction = live.Prompt.ExtraInstruction;
+        _settings.Prompt.SystemPrompt = live.Prompt.SystemPrompt;
+        // 共享游戏档案（当前游戏 + 该游戏的术语表），避免 F9 用旧游戏身份配新术语表。
+        _settings.Games = live.Games;
+        _settings.Behavior.SimulateInput = live.Behavior.SimulateInput;
+        _settings.Behavior.CopyInputResult = live.Behavior.CopyInputResult;
+        _apiKey = SettingsStore.ReadApiKey(live);
+        RefreshStyleText();
+        SetHintStatus();
+    }
+
     /// <summary>自检钩子：窗口顶部风格标签文本。</summary>
     internal string StyleTextForTest => _styleText.Text;
+
+    internal string DirectionTextForTest => _directionText.Text;
+
+    internal string EngineTextForTest => _engineText.Text;
+
+    internal string StatusTextForTest => _status.Text;
+
+    internal bool StatusWrapsForTest => _status.TextWrapping == TextWrapping.Wrap &&
+                                        _status.TextTrimming == TextTrimming.None;
+
+    internal string ApiKeyForTest => _apiKey;
+
+    internal string GameNameForTest => _settings.CurrentGame.DisplayName;
 
     /// <summary>自检钩子：当前语言预设代码。</summary>
     internal string StyleValueForTest => _settings.Prompt.InputStyle;
@@ -474,10 +559,8 @@ public sealed class InputWindow : Window
 
         _busy = true;
         _lastSource = text;
-        _sendBtn.IsEnabled = false;
         _input.IsReadOnly = true;
-        _status.Foreground = Theme.Sub;
-        _status.Text = Loc.T("翻译中…", "Translating…");
+        SetStatus(Loc.T("翻译中…", "Translating…"), Theme.Sub);
 
         try
         {
@@ -486,8 +569,8 @@ public sealed class InputWindow : Window
 
             if (!r.Ok)
             {
-                _status.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
-                _status.Text = r.Error ?? Loc.T("翻译失败", "Translation failed");
+                SetStatus(r.Error ?? Loc.T("翻译失败", "Translation failed"),
+                    new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)));
 
                 // 网络类错误带有排查建议（多行），状态栏只有一行且会省略，额外用气泡完整提示。
                 if (!string.IsNullOrEmpty(r.Error) && r.Error.Contains('\n'))
@@ -502,9 +585,8 @@ public sealed class InputWindow : Window
             if (_settings.Behavior.SimulateInput)
             {
                 // 模拟输入：不写剪贴板，短暂展示译文后直接把文字键入游戏
-                _status.Foreground = new SolidColorBrush(Color.FromRgb(0x8B, 0xE0, 0x9E));
-                _status.Text = Loc.F("正在模拟输入… · {0} ms", "Typing the translation into the game… · {0} ms",
-                    r.ElapsedMs);
+                SetStatus(Loc.F("正在模拟输入… · {0} ms", "Typing the translation into the game… · {0} ms",
+                    r.ElapsedMs), new SolidColorBrush(Color.FromRgb(0x8B, 0xE0, 0x9E)));
                 await Task.Delay(300);
                 if (!_closing) await SimulateSendAndCloseAsync(r.Text);
                 return;
@@ -515,31 +597,30 @@ public sealed class InputWindow : Window
 
             if (copied)
             {
-                _status.Foreground = new SolidColorBrush(Color.FromRgb(0x8B, 0xE0, 0x9E));
-                _status.Text = Loc.F("已复制到剪贴板，3 秒后自动关闭；Enter 立即关闭 · {0} ms",
-                    "Copied to clipboard; closes in 3 s, Enter closes now · {0} ms", r.ElapsedMs);
+                SetStatus(Loc.F("已复制到剪贴板，3 秒后自动关闭；Enter 立即关闭 · {0} ms",
+                    "Copied to clipboard; closes in 3 s, Enter closes now · {0} ms", r.ElapsedMs),
+                    new SolidColorBrush(Color.FromRgb(0x8B, 0xE0, 0x9E)));
                 ArmAutoClose(3);
             }
             else if (copyWanted)
             {
                 // 剪贴板被游戏客户端/加速器占用：不静默失败，也不留下关不掉的窗口——
                 // 给 5 秒自动关闭，期间按 Enter 可重试复制并立即关闭。
-                _status.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xC1, 0x6B));
-                _status.Text = Loc.F("剪贴板被占用，未能复制，5 秒后自动关闭；Enter 重试 · {0} ms",
-                    "Clipboard busy; not copied. Closes in 5 s; Enter retries · {0} ms", r.ElapsedMs);
+                SetStatus(Loc.F("剪贴板被占用，未能复制，5 秒后自动关闭；Enter 重试 · {0} ms",
+                    "Clipboard busy; not copied. Closes in 5 s; Enter retries · {0} ms", r.ElapsedMs),
+                    new SolidColorBrush(Color.FromRgb(0xFF, 0xC1, 0x6B)));
                 ArmAutoClose(5);
             }
             else
             {
-                _status.Text = Loc.F("翻译完成，3 秒后自动关闭；Enter 复制并关闭 · {0} ms",
-                    "Translation done; closes in 3 s, Enter copies and closes · {0} ms", r.ElapsedMs);
+                SetStatus(Loc.F("翻译完成，3 秒后自动关闭；Enter 复制并关闭 · {0} ms",
+                    "Translation done; closes in 3 s, Enter copies and closes · {0} ms", r.ElapsedMs), Theme.Sub);
                 ArmAutoClose(3);
             }
         }
         finally
         {
             _busy = false;
-            _sendBtn.IsEnabled = true;
             _input.IsReadOnly = false;
             if (!_closing) FocusInput();
         }

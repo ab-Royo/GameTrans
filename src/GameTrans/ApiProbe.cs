@@ -18,7 +18,7 @@ public static class ApiProbe
 
         var line = result.Ok
             ? Loc.F("API 探针成功 {0}ms model={1} 返回={2}", "API probe OK {0}ms model={1} reply={2}",
-                result.ElapsedMs, settings.Api.Model, result.Text)
+                result.ElapsedMs, TranslationProviders.EngineLabel(settings), result.Text)
             : Loc.F("API 探针失败 {0}ms status={1} 错误={2}", "API probe failed {0}ms status={1} error={2}",
                 result.ElapsedMs, result.StatusCode, result.Error);
         Log.Info(line);
@@ -68,7 +68,7 @@ public static class ApiProbe
 
         var head = r.Ok
             ? Loc.F("视觉翻译成功 {0}ms model={1} 图片={2}KB", "Vision translation OK {0}ms model={1} image={2}KB",
-                r.ElapsedMs, settings.Api.Model, bytes.Length / 1024)
+                r.ElapsedMs, TranslationProviders.EngineLabel(settings), bytes.Length / 1024)
             : Loc.F("视觉翻译失败 {0}ms status={1} 错误={2}", "Vision translation failed {0}ms status={1} error={2}",
                 r.ElapsedMs, r.StatusCode, r.Error);
 

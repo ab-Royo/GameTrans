@@ -43,6 +43,7 @@ public sealed class AppSettings
     public void Normalize()
     {
         Ui.Language = Loc.NormalizeLanguage(Ui.Language);
+        Api.Provider = TranslationProviders.Normalize(Api.Provider);
         Api.Site = ApiSites.Normalize(Api.Site, Ui.Language);
         if (string.IsNullOrWhiteSpace(Api.BaseUrl) || Api.BaseUrl.Trim().Equals("https://api.deepseek.com", StringComparison.OrdinalIgnoreCase))
             Api.BaseUrl = ApiSites.Resolve(Api.Site).BaseUrl;
@@ -54,6 +55,7 @@ public sealed class AppSettings
         Api.ScreenshotDetail = (Api.ScreenshotDetail ?? "").Trim().ToLowerInvariant();
         if (Api.ScreenshotDetail is not ("high" or "low" or "original" or "auto"))
             Api.ScreenshotDetail = "auto";
+        Api.NormalizeCustomApis();
 
         Prompt.SourceLanguage = Languages.NormalizeSource(Prompt.SourceLanguage);
         Prompt.TargetLanguage = Languages.NormalizeTarget(Prompt.TargetLanguage);
@@ -99,6 +101,20 @@ public sealed class UiOptions
 
 public sealed class ApiOptions
 {
+    /// <summary>
+    /// 翻译引擎：deepseek=DeepSeek AI（默认，需 API Key）；
+    /// google=Google 免费翻译、microsoft=微软免费翻译（免 Key，画面翻译先经 Windows OCR）；
+    /// custom=自定义 AI（OpenAI 兼容接口，见 CustomApis）。
+    /// 旧配置没有此字段时默认 deepseek，行为与旧版一致。
+    /// </summary>
+    public string Provider { get; set; } = TranslationProviders.DeepSeek;
+
+    /// <summary>已保存的自定义 AI 接口列表（可多个，设置页增删改）。</summary>
+    public List<CustomApiProfile> CustomApis { get; set; } = new();
+
+    /// <summary>当前选中的自定义接口 Id；引擎为 custom 时使用它。</summary>
+    public string CustomApiId { get; set; } = "";
+
     /// <summary>目标 API 预设：cn=DeepSeek 中国站，intl=DeepSeek 国际站；空值按界面语言取默认。</summary>
     public string Site { get; set; } = "";
 
@@ -120,6 +136,103 @@ public sealed class ApiOptions
     /// 打开时发送 reasoning_effort=high（会显著增加延迟）。
     /// </summary>
     public bool EnableThinking { get; set; }
+
+    /// <summary>当前选中的自定义接口；未选中或已被删除时为 null。</summary>
+    [JsonIgnore]
+    public CustomApiProfile? CurrentCustomApi =>
+        CustomApis?.FirstOrDefault(p => p != null &&
+            string.Equals(p.Id, CustomApiId, StringComparison.Ordinal));
+
+    /// <summary>清理自定义接口列表：补 Id、去重、夹紧字段，并校正当前选择。</summary>
+    public void NormalizeCustomApis()
+    {
+        CustomApis ??= new List<CustomApiProfile>();
+        var cleaned = new List<CustomApiProfile>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var p in CustomApis)
+        {
+            if (p == null) continue;
+            if (string.IsNullOrWhiteSpace(p.Id)) p.Id = Guid.NewGuid().ToString("N");
+            if (!seen.Add(p.Id)) continue;
+            p.Name = (p.Name ?? "").Trim();
+            if (p.Name.Length > CustomApiProfile.MaxNameLength)
+                p.Name = p.Name[..CustomApiProfile.MaxNameLength].Trim();
+            p.BaseUrl = (p.BaseUrl ?? "").Trim();
+            p.Model = (p.Model ?? "").Trim();
+            p.ApiKeyProtected ??= "";
+            cleaned.Add(p);
+            if (cleaned.Count >= CustomApiProfile.MaxProfiles) break;
+        }
+
+        CustomApis = cleaned;
+        if (CurrentCustomApi == null)
+            CustomApiId = CustomApis.FirstOrDefault()?.Id ?? "";
+    }
+}
+
+/// <summary>
+/// 一个自定义 AI 接口配置（OpenAI 兼容 Chat Completions）。
+/// API Key 只以 DPAPI 密文（Base64）落盘，明文永不写入配置文件或日志。
+/// </summary>
+public sealed class CustomApiProfile
+{
+    public const int MaxNameLength = 40;
+    public const int MaxProfiles = 20;
+
+    /// <summary>稳定标识，切换 / 删除时定位用。</summary>
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+
+    /// <summary>显示名，如「Gemini」「本地 Ollama」。</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>接口根地址，如 https://generativelanguage.googleapis.com/v1beta/openai（请求时拼 /chat/completions）。</summary>
+    public string BaseUrl { get; set; } = "";
+
+    /// <summary>模型名，如 gemini-2.5-flash；F8 画面翻译需要支持图片输入的视觉模型。</summary>
+    public string Model { get; set; } = "";
+
+    /// <summary>DPAPI 加密后的 Base64；本地接口（如 Ollama）可为空。</summary>
+    public string ApiKeyProtected { get; set; } = "";
+
+    /// <summary>是否已填够可调用的字段（名称可空，地址与模型必填）。</summary>
+    [JsonIgnore]
+    public bool IsConfigured =>
+        !string.IsNullOrWhiteSpace(BaseUrl) && !string.IsNullOrWhiteSpace(Model);
+
+    /// <summary>
+    /// 接口地址是否允许携带 API Key 发出：远程接口必须 HTTPS，防止 Key 明文外泄；
+    /// 本机回环地址（localhost / 127.0.0.1 / ::1，如本地 Ollama）允许 HTTP。
+    /// 地址为空或不是合法绝对 URL 时返回 false。
+    /// </summary>
+    [JsonIgnore]
+    public bool IsUrlSecure => IsSecureUrl(BaseUrl);
+
+    /// <summary>同 <see cref="IsUrlSecure"/>，供设置页在保存 / 测试前校验草稿地址。</summary>
+    public static bool IsSecureUrl(string? url) =>
+        Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback));
+
+    /// <summary>是否指向本机（Ollama 等本地接口通常不需要 API Key）。</summary>
+    [JsonIgnore]
+    public bool IsLocal =>
+        Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri) && uri.IsLoopback;
+
+    /// <summary>界面显示名：名称为空时回退到模型名 / 接口地址。</summary>
+    [JsonIgnore]
+    public string DisplayName =>
+        !string.IsNullOrWhiteSpace(Name) ? Name
+        : !string.IsNullOrWhiteSpace(Model) ? Model
+        : Loc.T("未命名接口", "Unnamed API");
+
+    public CustomApiProfile Clone() => new()
+    {
+        Id = Id,
+        Name = Name,
+        BaseUrl = BaseUrl,
+        Model = Model,
+        ApiKeyProtected = ApiKeyProtected,
+    };
+
 }
 
 public sealed class PromptOptions
@@ -223,6 +336,7 @@ public sealed class HotkeyOptions
 
     [JsonIgnore]
     public string RegionText => RegionVk == 0 ? Loc.T("未绑定", "Not bound") : KeyName.Format(RegionMods, RegionVk);
+
 }
 
 public sealed class RegionOptions
