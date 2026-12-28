@@ -780,37 +780,50 @@ internal static class SelfTest
             }
         });
 
-        Step("设置页模板不覆盖已保存接口", () =>
+        Step("设置页新增接口不覆盖已保存接口 / 所有保存路径校验 HTTPS", () =>
         {
             try
             {
                 Loc.SetLanguage(Loc.Chinese);
                 var s = new AppSettings();
-                var zhipu = CustomAiTemplates.CreateProfile(
-                    CustomAiTemplates.All.First(tpl => tpl.Name == "智谱"));
+                var zhipu = new CustomApiProfile
+                {
+                    Name = "智谱",
+                    BaseUrl = "https://open.bigmodel.cn/api/paas/v4",
+                    Model = "glm-4v-flash",
+                };
                 s.Api.CustomApis.Add(zhipu);
                 s.Api.CustomApiId = zhipu.Id;
+                s.Api.Provider = TranslationProviders.Custom;
                 s.Normalize();
                 ApiOptions? persisted = null;
                 var w = new SettingsWindow(s, _ => { }, null, api => persisted = api);
+                if (w.CustomSectionVisibilityForTest != Visibility.Visible)
+                    throw new Exception("引擎为自定义 AI 时自定义接口区应显示");
                 // 粘贴 Key 后新增接口：智谱和它的 Key 必须立即落盘存在，不因新增而消失。
                 w.SetCustomKeyForTest("test-key-not-real");
-                w.ApplyCustomTemplateForTest("Gemini");
+                w.AddCustomForTest();
                 if (persisted == null || persisted.CustomApis.Count != 2 ||
                     persisted.CustomApis[0].Name != "智谱" ||
                     string.IsNullOrEmpty(persisted.CustomApis[0].ApiKeyProtected))
                     throw new Exception("新增接口后已保存接口或其 Key 消失");
                 var profiles = w.CustomProfilesForTest;
-                if (profiles.Length != 2 || !profiles[0].StartsWith("智谱|", StringComparison.Ordinal) ||
-                    !profiles[1].StartsWith("Gemini|", StringComparison.Ordinal))
-                    throw new Exception("套模板覆盖了已保存接口: " + string.Join(",", profiles));
-                // 再套一次智谱模板应切换到已有接口，不新增、不覆盖。
-                w.ApplyCustomTemplateForTest("智谱");
-                if (w.CustomProfilesForTest.Length != 2)
-                    throw new Exception("重复套模板新增了重复接口");
-                if (persisted == null || persisted.CustomApis.Count != 2 ||
-                    string.IsNullOrEmpty(persisted.CustomApis[0].ApiKeyProtected))
-                    throw new Exception("切换接口后已保存接口或其 Key 消失");
+                if (profiles.Length != 2 || !profiles[0].StartsWith("智谱|key", StringComparison.Ordinal) ||
+                    !profiles[1].StartsWith("自定义接口 2|nokey", StringComparison.Ordinal))
+                    throw new Exception("新增接口后配置异常: " + string.Join(",", profiles));
+
+                // 自动保存（新增 / 切换 / 关窗）与主保存走同一校验：
+                // 非本机 HTTP 的自定义接口、DeepSeek 远程 HTTP 都必须被拦截。
+                w.SetCustomBaseUrlForTest("http://remote.example.com/v1");
+                if (w.ApiSecurityValidForTest)
+                    throw new Exception("自动保存校验未拦截远程 HTTP 自定义接口");
+                w.SetCustomBaseUrlForTest("https://open.bigmodel.cn/api/paas/v4");
+                w.SetDeepSeekBaseUrlForTest("http://api.example.com/v1");
+                if (w.ApiSecurityValidForTest)
+                    throw new Exception("保存校验未拦截 DeepSeek 远程 HTTP 地址");
+                w.SetDeepSeekBaseUrlForTest("https://api.deepseek.com");
+                if (!w.ApiSecurityValidForTest)
+                    throw new Exception("合法 HTTPS 配置不应被拦截");
                 w.Close();
             }
             finally
@@ -819,20 +832,12 @@ internal static class SelfTest
             }
         });
 
-        Step("切换引擎热键默认未绑定 / 自定义接口强制 HTTPS / 诊断跟随引擎", () =>
+        Step("HTTPS 策略 / 引擎能力备注 / 诊断跟随引擎", () =>
         {
-            // 作者意见：切换引擎不设默认快捷键，设置项保留、默认为空。
-            var fresh = new AppSettings();
-            fresh.Normalize();
-            if (fresh.Hotkeys.EngineVk != 0 || fresh.Hotkeys.HasEngineHotkey)
-                throw new Exception("切换引擎热键默认应未绑定");
-            // 旧配置（无 engineVk 字段）反序列化后同样未绑定；用户自己绑过则保留。
-            var legacy = SettingsStore.Deserialize("{\"hotkeys\":{}}");
-            if (legacy == null || legacy.Hotkeys.EngineVk != 0)
-                throw new Exception("旧配置切换引擎热键应未绑定");
+            // 已移除的切换引擎热键：旧配置里残留 engineVk 时仍应正常读取。
             var bound = SettingsStore.Deserialize("{\"hotkeys\":{\"engineVk\":121}}");
-            if (bound == null || bound.Hotkeys.EngineVk != 121)
-                throw new Exception("用户自绑的切换引擎热键应保留");
+            if (bound == null)
+                throw new Exception("旧配置含已移除热键字段时读取失败");
 
             // 自定义接口强制 HTTPS，本地回环除外。
             if (!CustomApiProfile.IsSecureUrl("https://api.example.com/v1"))
@@ -845,6 +850,55 @@ internal static class SelfTest
             if (CustomApiProfile.IsSecureUrl("") ||
                 CustomApiProfile.IsSecureUrl("api.example.com"))
                 throw new Exception("空/无协议地址应拒绝");
+
+            // DeepSeek 自定义网关与实际调用前校验也必须强制 HTTPS（本地回环除外）。
+            var dsBad = new AppSettings
+            {
+                Api = { Provider = TranslationProviders.DeepSeek, BaseUrl = "http://api.example.com/v1" },
+            };
+            dsBad.Normalize();
+            var dsResult = new DeepSeekClient().TestAsync(dsBad, "test-key", CancellationToken.None)
+                .GetAwaiter().GetResult();
+            if (dsResult.Ok || string.IsNullOrEmpty(dsResult.Error) ||
+                !dsResult.Error.Contains("HTTPS", StringComparison.Ordinal))
+                throw new Exception("DeepSeek 远程 HTTP 未在调用前被拦截: " + dsResult.Error);
+
+            // 自定义接口“可用”判断必须同时满足地址安全、配置完整和 Key（本地可免 Key）。
+            var customReady = new CustomApiProfile
+            {
+                BaseUrl = "https://api.example.com/v1",
+                Model = "test-model",
+            };
+            SettingsStore.SaveCustomApiKey(customReady, "test-key");
+            if (!TranslationProviders.IsCustomApiReady(customReady))
+                throw new Exception("完整 HTTPS 自定义接口应判定为可用");
+            customReady.BaseUrl = "http://api.example.com/v1";
+            if (TranslationProviders.IsCustomApiReady(customReady))
+                throw new Exception("远程 HTTP 自定义接口不应判定为可用");
+            customReady.BaseUrl = "http://localhost:11434/v1";
+            if (!TranslationProviders.IsCustomApiReady(customReady))
+                throw new Exception("本机回环自定义接口应允许 HTTP");
+
+            // 每个引擎名称带用户可见备注。
+            if (!TranslationProviders.Display(TranslationProviders.DeepSeek).Contains("默认") ||
+                !TranslationProviders.Display(TranslationProviders.DeepSeek).Contains("推荐"))
+                throw new Exception("DeepSeek 引擎名缺少（默认）（推荐）备注");
+            if (!TranslationProviders.Display(TranslationProviders.Google).Contains("效果差") ||
+                !TranslationProviders.Display(TranslationProviders.Google).Contains("需外网"))
+                throw new Exception("Google 引擎名缺少（效果差）（需外网）备注");
+            if (!TranslationProviders.Display(TranslationProviders.Microsoft).Contains("效果差"))
+                throw new Exception("微软引擎名缺少（效果差）备注");
+
+            // OCR 超大图按最大边长等比缩放。
+            var wide = FreeTranslateClient.FitOcrSize(7680, 2160, 2600);
+            if (wide.Width != 2600 || wide.Height != 731)
+                throw new Exception($"超宽 OCR 缩放异常: {wide.Width}x{wide.Height}");
+            var tall = FreeTranslateClient.FitOcrSize(1000, 4000, 2600);
+            if (tall.Width != 650 || tall.Height != 2600)
+                throw new Exception($"超高 OCR 缩放异常: {tall.Width}x{tall.Height}");
+            var unchanged = FreeTranslateClient.FitOcrSize(1920, 1080, 2600);
+            if (unchanged.Width != 1920 || unchanged.Height != 1080)
+                throw new Exception("未超限的 OCR 图片不应被缩放");
 
             // 网络诊断目标跟随当前引擎，不再固定 DeepSeek。
             var diag = new AppSettings();
@@ -973,11 +1027,21 @@ internal static class SelfTest
                 var input = new InputWindow(inputSettings, new DeepSeekClient(), "sk-demo",
                     new RegionPx(0, 0, 400, 200), null, code => changed.Add(code));
                 if (!input.StyleTextForTest.Contains("自然", StringComparison.Ordinal) ||
-                    !input.StyleTextForTest.Contains("数字键盘的 Num4 和 Num6", StringComparison.Ordinal) ||
-                    input.StyleTextForTest.Contains("小键盘", StringComparison.Ordinal) ||
-                    input.StyleTextForTest.Contains("←", StringComparison.Ordinal) ||
-                    input.StyleTextForTest.Contains("→", StringComparison.Ordinal))
-                    throw new Exception("F9 窗口未显示当前风格与切换提示: " + input.StyleTextForTest);
+                    input.StyleTextForTest.Contains("数字键盘", StringComparison.Ordinal) ||
+                    input.StyleTextForTest.Contains("Num4", StringComparison.Ordinal) ||
+                    input.StyleTextForTest.Contains("➡️", StringComparison.Ordinal) ||
+                    !input.DirectionTextForTest.Contains("中文", StringComparison.Ordinal) ||
+                    !input.DirectionTextForTest.Contains("➡️", StringComparison.Ordinal) ||
+                    !input.DirectionTextForTest.Contains("英文", StringComparison.Ordinal) ||
+                    input.DirectionTextForTest.Contains("输入文本", StringComparison.Ordinal) ||
+                    !input.EngineTextForTest.Contains("DeepSeek AI", StringComparison.Ordinal) ||
+                    !input.EngineTextForTest.Contains("默认", StringComparison.Ordinal) ||
+                    !input.EngineTextForTest.Contains("推荐", StringComparison.Ordinal) ||
+                    !input.StatusTextForTest.Contains("Enter", StringComparison.Ordinal) ||
+                    !input.StatusTextForTest.Contains("ESC", StringComparison.Ordinal) ||
+                    !input.StatusWrapsForTest)
+                    throw new Exception("F9 窗口新布局异常: " + input.DirectionTextForTest + " | " +
+                                        input.StyleTextForTest + " | " + input.EngineTextForTest);
                 if (!input.TrySwitchStyleByKey(Key.NumPad6, ModifierKeys.None) ||
                     input.StyleValueForTest != InputStylePresets.Pro ||
                     !input.StyleTextForTest.Contains("职业玩家", StringComparison.Ordinal) ||
@@ -1015,6 +1079,167 @@ internal static class SelfTest
                     !input.StyleTextForTest.Contains("攻击性", StringComparison.Ordinal))
                     throw new Exception("F9 窗口未同步外部语言预设切换");
                 input.Close();
+            }
+            finally
+            {
+                Loc.SetLanguage(Loc.Chinese);
+            }
+        });
+
+        Step("免费引擎禁用语言风格、术语表、自定义提示词并隐藏自定义区", () =>
+        {
+            try
+            {
+                Loc.SetLanguage(Loc.Chinese);
+                var s = new AppSettings();
+                s.Normalize();
+                var settings = new SettingsWindow(s, _ => { });
+                if (settings.CustomSectionVisibilityForTest != Visibility.Collapsed)
+                    throw new Exception("DeepSeek 模式下自定义 AI 接口区应隐藏");
+                if (!settings.InputStyleEnabledForTest || !settings.GlossaryEnabledForTest ||
+                    !settings.ExtraInstructionEnabledForTest || !settings.CustomPromptEnabledForTest)
+                    throw new Exception("DeepSeek 模式下语言风格 / 术语表 / 提示词应可用");
+                if (!settings.ProviderDropValueForTest.Contains("默认", StringComparison.Ordinal) ||
+                    !settings.ProviderDropValueForTest.Contains("推荐", StringComparison.Ordinal))
+                    throw new Exception("设置页 DeepSeek 引擎名称缺少备注: " + settings.ProviderDropValueForTest);
+
+                var hintLines = settings.ProviderHintForTest.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                if (hintLines.Length != 3 ||
+                    !hintLines[0].Contains("DeepSeek AI 需前往开放平台", StringComparison.Ordinal) ||
+                    !hintLines[1].Contains("Google / 微软免费翻译不需要 API Key", StringComparison.Ordinal) ||
+                    !hintLines[1].Contains("不支持语言风格等自定义内容", StringComparison.Ordinal) ||
+                    !hintLines[2].Contains("自定义 AI 可以使用自定义接口", StringComparison.Ordinal))
+                    throw new Exception("翻译引擎说明应为每个引擎一行: " + settings.ProviderHintForTest);
+
+                settings.SetProviderForTest(TranslationProviders.Google);
+                if (settings.InputStyleEnabledForTest || settings.GlossaryEnabledForTest ||
+                    settings.ExtraInstructionEnabledForTest || settings.CustomPromptEnabledForTest)
+                    throw new Exception("Google 免费模式未禁用语言风格 / 术语表 / 提示词");
+                if (settings.CustomSectionVisibilityForTest != Visibility.Collapsed)
+                    throw new Exception("Google 免费模式下自定义 AI 接口区应隐藏");
+                if (!settings.ProviderDropValueForTest.Contains("效果差", StringComparison.Ordinal) ||
+                    !settings.ProviderDropValueForTest.Contains("需外网", StringComparison.Ordinal))
+                    throw new Exception("设置页 Google 引擎名称缺少备注: " + settings.ProviderDropValueForTest);
+                if (!settings.InputStyleHintForTest.Contains("不可用", StringComparison.Ordinal))
+                    throw new Exception("设置页免费模式未标记语言风格不可用");
+
+                settings.SetProviderForTest(TranslationProviders.Microsoft);
+                if (settings.InputStyleEnabledForTest || settings.GlossaryEnabledForTest)
+                    throw new Exception("微软免费模式未禁用语言风格 / 术语表");
+                if (!settings.ProviderDropValueForTest.Contains("微软免费翻译", StringComparison.Ordinal) ||
+                    !settings.ProviderDropValueForTest.Contains("效果差", StringComparison.Ordinal))
+                    throw new Exception("设置页微软引擎名称缺少备注: " + settings.ProviderDropValueForTest);
+
+                settings.SetProviderForTest(TranslationProviders.Custom);
+                if (settings.CustomSectionVisibilityForTest != Visibility.Visible)
+                    throw new Exception("自定义 AI 模式下应显示自定义 AI 接口区");
+                if (!settings.InputStyleEnabledForTest || !settings.GlossaryEnabledForTest ||
+                    !settings.ExtraInstructionEnabledForTest || !settings.CustomPromptEnabledForTest)
+                    throw new Exception("切回自定义 AI 后提示词功能未恢复可用");
+                settings.SetProviderForTest(TranslationProviders.DeepSeek);
+                if (!settings.InputStyleEnabledForTest || !settings.GlossaryEnabledForTest)
+                    throw new Exception("切回 DeepSeek 后语言风格 / 术语表未恢复可用");
+                settings.Close();
+
+                var google = new AppSettings();
+                google.Api.Provider = TranslationProviders.Google;
+                google.Normalize();
+                var startup = new StartupWindow(google, _ => { }, () => { }, () => { }, () => { }, () => { }, _ => { });
+                if (startup.InputStyleEnabledForTest || startup.GlossaryButtonEnabledForTest)
+                    throw new Exception("启动页 Google 免费模式未禁用语言风格 / 术语表入口");
+                if (!startup.InputStyleHintForTest.Contains("不可用", StringComparison.Ordinal) ||
+                    !startup.GlossaryValueForTest.Contains("不可用", StringComparison.Ordinal))
+                    throw new Exception("启动页免费模式未标记语言风格 / 术语表不可用");
+                if (!startup.ProviderDropValueForTest.Contains("效果差", StringComparison.Ordinal) ||
+                    !startup.ProviderDropValueForTest.Contains("需外网", StringComparison.Ordinal))
+                    throw new Exception("启动页 Google 引擎名称缺少备注: " + startup.ProviderDropValueForTest);
+                startup.Close();
+
+                var input = new InputWindow(google, new DeepSeekClient(), "", new RegionPx(0, 0, 400, 200));
+                if (!input.StyleTextForTest.Contains("不可用", StringComparison.Ordinal) ||
+                    !input.DirectionTextForTest.Contains("➡️", StringComparison.Ordinal) ||
+                    !input.StatusWrapsForTest ||
+                    !input.EngineTextForTest.Contains("Google 免费翻译", StringComparison.Ordinal) ||
+                    !input.EngineTextForTest.Contains("效果差", StringComparison.Ordinal) ||
+                    input.TrySwitchStyleByKey(Key.NumPad6, ModifierKeys.None))
+                    throw new Exception("F9 免费模式不应允许切换语言风格或显示错误标签");
+
+                // 设置页更新 DeepSeek Key 后，已打开的 F9 窗口必须同步最新快照。
+                var updated = new AppSettings();
+                updated.Normalize();
+                SettingsStore.SaveApiKey(updated, "sk-fresh");
+                updated.Api.Model = "deepseek-chat";
+                updated.Games.List.Add(new GameProfile { Name = "测试游戏" });
+                updated.Games.SetCurrent("测试游戏");
+                updated.Normalize();
+                input.SyncProviderFrom(updated);
+                if (input.ApiKeyForTest != "sk-fresh" ||
+                    !input.EngineTextForTest.Contains("DeepSeek AI", StringComparison.Ordinal) ||
+                    !input.StyleTextForTest.Contains("自然", StringComparison.Ordinal) ||
+                    input.GameNameForTest != "测试游戏" ||
+                    input.EngineTextForTest.Contains("Google", StringComparison.Ordinal))
+                    throw new Exception("F9 窗口未同步最新 DeepSeek API 配置");
+                input.Close();
+            }
+            finally
+            {
+                Loc.SetLanguage(Loc.Chinese);
+            }
+        });
+
+        Step("取消设置页语言预览先恢复语言再触发 API 回调", () =>
+        {
+            try
+            {
+                Loc.SetLanguage(Loc.Chinese);
+                var s = new AppSettings();
+                s.Normalize();
+                bool callbackSawEnglish = false;
+                var w = new SettingsWindow(s, _ => { }, null, _ => callbackSawEnglish = Loc.IsEnglish);
+                w.SelectLanguageForTest(Loc.English);
+                if (!Loc.IsEnglish) throw new Exception("设置页语言预览未生效");
+                w.Close();
+                if (callbackSawEnglish)
+                    throw new Exception("取消设置页时托盘 / 启动页在恢复语言之前被刷新");
+                if (Loc.IsEnglish) throw new Exception("取消设置页后界面语言未恢复");
+            }
+            finally
+            {
+                Loc.SetLanguage(Loc.Chinese);
+            }
+        });
+
+        Step("取消设置页语言预览且 API 校验失败时仍触发界面刷新", () =>
+        {
+            try
+            {
+                Loc.SetLanguage(Loc.Chinese);
+                var s = new AppSettings();
+                var bad = new CustomApiProfile
+                {
+                    Name = "待修复接口",
+                    BaseUrl = "https://api.example.com/v1",
+                    Model = "test-model",
+                };
+                s.Api.CustomApis.Add(bad);
+                s.Api.CustomApiId = bad.Id;
+                s.Api.Provider = TranslationProviders.Custom;
+                s.Normalize();
+                bool refreshed = false;
+                bool callbackSawEnglish = true;
+                var w = new SettingsWindow(s, _ => { }, null, _ => { },
+                    () =>
+                    {
+                        refreshed = true;
+                        callbackSawEnglish = Loc.IsEnglish;
+                    });
+                w.SuppressToastsForTest = true;
+                w.SelectLanguageForTest(Loc.English);
+                w.SetCustomBaseUrlForTest("http://remote.example.com/v1");
+                w.Close();
+                if (!refreshed || callbackSawEnglish)
+                    throw new Exception("API 校验失败时未在恢复语言后触发托盘 / 启动页刷新");
+                if (Loc.IsEnglish) throw new Exception("取消设置页后界面语言未恢复");
             }
             finally
             {
@@ -1356,7 +1581,12 @@ internal static class SelfTest
 
             // 自定义接口配置往返：列表 / 当前选择保留，密文字段原样保留（不出现明文字段）。
             var cs = new AppSettings();
-            var profile = CustomAiTemplates.CreateProfile(CustomAiTemplates.All[0]);
+            var profile = new CustomApiProfile
+            {
+                Name = "Gemini",
+                BaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+                Model = "gemini-2.5-flash",
+            };
             profile.ApiKeyProtected = "FAKE-CIPHERTEXT";
             cs.Api.CustomApis.Add(profile);
             cs.Api.CustomApiId = profile.Id;
@@ -1368,9 +1598,6 @@ internal static class SelfTest
                 roundTrip.Api.CurrentCustomApi.ApiKeyProtected != "FAKE-CIPHERTEXT" ||
                 roundTrip.Api.Provider != TranslationProviders.Custom)
                 throw new Exception("自定义接口配置往返异常");
-            if (CustomAiTemplates.All.Length < 5 ||
-                CustomAiTemplates.All.Any(tpl => tpl.BaseUrl.Length == 0 || tpl.Model.Length == 0))
-                throw new Exception("自定义接口模板不完整");
 
             log.AppendLine($"       model={model} 端点 {BuildEndpoint(s.Api.BaseUrl)} " +
                            $"关闭:thinking.type={thinkingType} 打开:reasoning_effort={highEffort}");

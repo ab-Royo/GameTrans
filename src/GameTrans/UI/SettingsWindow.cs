@@ -14,6 +14,7 @@ public sealed class SettingsWindow : Window
     private readonly AppSettings _s;
     private readonly Action<AppSettings> _onSave;
     private readonly Action<ApiOptions>? _onApiSaved;
+    private readonly Action? _onApiSaveFailed;
     private readonly Action? _onRestartElevated;
     private readonly DeepSeekClient _client = new();
 
@@ -26,8 +27,8 @@ public sealed class SettingsWindow : Window
     private Button? _hotkeyTranslateBtn;
     private Button? _hotkeyInputBtn;
     private Button? _hotkeyRegionBtn;
-    private Button? _hotkeyEngineBtn;
     private DropDown? _providerDrop;
+    private TextBlock? _providerHint;
     private TextBlock? _customTestLabel;
     private ScrollViewer? _scroll;
     private TextBox? _baseUrlBox;
@@ -39,13 +40,22 @@ public sealed class SettingsWindow : Window
     private FoldPanel? _promptAdvanced;
     private DropDown? _screenshotDetailDrop;
     private DropDown? _inputStyleDrop;
+    private TextBlock? _inputStyleLabel;
     private TextBlock? _inputStyleHint;
+    private Button? _glossBtn;
+    private TextBlock? _glossaryLabel;
+    private TextBlock? _glossaryHint;
+    private TextBox? _extraBox;
+    private TextBlock? _extraLabel;
+    private TextBox? _sysPromptBox;
+    private TextBlock? _sysPromptLabel;
+    private TextBlock? _promptAdvancedHint;
 
     // 自定义 AI 接口编辑状态：明文 Key 只在内存字典里，保存时才 DPAPI 加密落盘。
     private readonly Dictionary<string, string> _customKeys = new();
     private string? _editingCustomId;
     private DropDown? _customDrop;
-    private DropDown? _templateDrop;
+    private StackPanel? _customSection;
     private TextBox? _customNameBox;
     private TextBox? _customBaseBox;
     private TextBox? _customModelBox;
@@ -56,18 +66,22 @@ public sealed class SettingsWindow : Window
     private bool _siteTouched;
     private bool _saved;
     private readonly string _languageAtOpen;
+    private int _testSeqDeepSeek;
+    private int _testSeqCustom;
+    internal bool SuppressToastsForTest { get; set; }
 
-    private int _capturingHotkey; // 0=无 1=翻译 2=输入 3=重新选区 4=切换引擎
+    private int _capturingHotkey; // 0=无 1=翻译 2=输入 3=重新选区
 
     /// <summary>英文标签更长，标签列适当加宽。</summary>
     private static double LabelW => Loc.IsEnglish ? 122 : 88;
 
     public SettingsWindow(AppSettings current, Action<AppSettings> onSave, Action? onRestartElevated = null,
-        Action<ApiOptions>? onApiSaved = null)
+        Action<ApiOptions>? onApiSaved = null, Action? onApiSaveFailed = null)
     {
         _s = Clone(current);
         _onSave = onSave;
         _onApiSaved = onApiSaved;
+        _onApiSaveFailed = onApiSaveFailed;
         _onRestartElevated = onRestartElevated;
         _languageAtOpen = _s.Ui.Language;
         _keyPassword = SettingsStore.ReadApiKey(_s);
@@ -98,8 +112,13 @@ public sealed class SettingsWindow : Window
             // 切换 / 新增 / 直接关窗口都不能让它消失，所以关窗时把 API 区单独落盘。
             if (!_saved)
             {
-                PersistApiSection(showToast: false);
+                // 先恢复界面语言，再让 API 落盘回调重建托盘 / 刷新启动页，
+                // 否则“取消语言预览”会把预览语言留在托盘和启动页上。
+                bool languagePreviewed = !string.Equals(Loc.Language, _languageAtOpen,
+                    StringComparison.Ordinal);
                 Loc.SetLanguage(_languageAtOpen);
+                if (!PersistApiSection(showToast: false) && languagePreviewed)
+                    _onApiSaveFailed?.Invoke();
             }
         };
 
@@ -172,6 +191,7 @@ public sealed class SettingsWindow : Window
 
         RefreshRegionLabel();
         RefreshPreview();
+        RefreshProviderDependentUi();
 
         Dispatcher.BeginInvoke(new Action(() => scroll.ScrollToVerticalOffset(scrollOffset)),
             System.Windows.Threading.DispatcherPriority.Loaded);
@@ -351,15 +371,22 @@ public sealed class SettingsWindow : Window
             {
                 int index = Array.IndexOf(providerLabels, v);
                 if (index < 0 || index >= TranslationProviders.All.Length) return;
-                _s.Api.Provider = TranslationProviders.All[index];
-                RefreshPreview();
+                ApplyProvider(TranslationProviders.All[index]);
             }, 260);
         _providerDrop = providerDrop;
         var providerHint = Theme.L(Loc.T(
-            "DeepSeek AI 需 API Key、直接看图翻译；Google / 微软免费翻译免 Key，画面翻译先用 Windows OCR 认字；自定义 AI 用下方保存的接口。各引擎配置独立保存，互不覆盖；启动页与托盘菜单也可切换。",
-            "DeepSeek AI needs an API key and reads the screenshot directly; Google / Microsoft free modes need no key and recognize screen text with Windows OCR first; Custom AI uses a saved API below. Each engine keeps its own settings; the startup page and tray menu can switch too."),
+            "DeepSeek AI 需前往开放平台获取 API Key，能直接看图翻译（推荐）；\n" +
+            "Google / 微软免费翻译不需要 API Key，但需先调用 Windows OCR，且不支持语言风格等自定义内容（免费）（效果较差）；\n" +
+            "自定义 AI 可以使用自定义接口。各引擎配置独立保存。",
+            "DeepSeek AI needs an API key from the open platform and translates screenshots directly (recommended);\n" +
+            "Google / Microsoft free translation needs no API key but uses Windows OCR first and does not support language styles or other custom content (free, lower quality);\n" +
+            "Custom AI can use your own API. Each engine's settings are saved independently."),
             12, Theme.Sub);
         providerHint.TextWrapping = TextWrapping.Wrap;
+        _providerHint = providerHint;
+
+        var customSection = BuildCustomApiSection();
+        _customSection = customSection;
 
         return Theme.Card(Loc.T("模型接口", "Model API"),
             Theme.Field(Loc.T("翻译引擎", "Engine"), providerDrop, LabelW),
@@ -377,7 +404,65 @@ public sealed class SettingsWindow : Window
             thinking,
             thinkingHint,
             apiAdvanced,
-            BuildCustomApiSection());
+            customSection);
+    }
+
+    /// <summary>设置页切换翻译引擎：立即刷新自定义接口区与免费模式禁用状态。</summary>
+    private void ApplyProvider(string code)
+    {
+        _s.Api.Provider = TranslationProviders.Normalize(code);
+        RefreshPreview();
+        RefreshProviderDependentUi();
+    }
+
+    private void RefreshProviderDependentUi()
+    {
+        bool isCustom = TranslationProviders.IsCustom(_s.Api.Provider);
+        if (_customSection != null)
+            _customSection.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
+        RefreshPromptAvailability();
+    }
+
+    /// <summary>免费翻译不支持 F9 语言风格、术语表和自定义提示词，界面标记不可用但保留已保存值。</summary>
+    private void RefreshPromptAvailability()
+    {
+        bool free = TranslationProviders.IsFree(_s.Api.Provider);
+        if (_inputStyleDrop != null) _inputStyleDrop.IsEnabled = !free;
+        if (_inputStyleLabel != null)
+            _inputStyleLabel.Text = free
+                ? Loc.T("语言预设（不可用）", "Language preset (N/A)")
+                : Loc.T("语言预设（F9）", "Language preset (F9)");
+
+        if (_glossBtn != null) _glossBtn.IsEnabled = !free;
+        if (_glossaryLabel != null)
+            _glossaryLabel.Text = free
+                ? Loc.T("术语表（不可用）", "Glossary (N/A)")
+                : Loc.T("术语表", "Glossary");
+        if (_glossaryHint != null)
+            _glossaryHint.Text = free
+                ? Loc.T("当前为 Google / 微软免费翻译：术语表不可用；仅 DeepSeek AI / 自定义 AI 支持术语表。",
+                    "Google / Microsoft free translation does not support the glossary; only DeepSeek AI / Custom AI do.")
+                : Loc.T("术语表属于当前目标游戏；切换游戏后显示该游戏自己的词条。",
+                    "The glossary belongs to the current target game; switching games shows that game's entries.");
+
+        if (_extraBox != null) _extraBox.IsEnabled = !free;
+        if (_sysPromptBox != null) _sysPromptBox.IsEnabled = !free;
+        if (_extraLabel != null)
+            _extraLabel.Text = free
+                ? Loc.T("附加指令（不可用）", "Extra instructions (N/A)")
+                : Loc.T("附加指令", "Extra instructions");
+        if (_sysPromptLabel != null)
+            _sysPromptLabel.Text = free
+                ? Loc.T("自定义提示词（不可用）", "Custom prompt (N/A)")
+                : Loc.T("自定义提示词", "Custom prompt");
+        if (_promptAdvancedHint != null)
+            _promptAdvancedHint.Text = free
+                ? Loc.T("当前为 Google / 微软免费翻译：附加指令和自定义提示词不可用；仅 DeepSeek AI / 自定义 AI 支持。",
+                    "Google / Microsoft free translation does not support extra instructions or custom prompts; only DeepSeek AI / Custom AI do.")
+                : Loc.T("留空时使用内置模板（含分行保持与术语约束）。",
+                    "Leave empty to use the built-in template (keeps line breaks and glossary constraints).");
+
+        RefreshInputStyleHint();
     }
 
 
@@ -401,10 +486,10 @@ public sealed class SettingsWindow : Window
 
     /// <summary>
     /// 自定义 AI 接口编辑区（模型接口卡内，与 DeepSeek 字段分开）：已保存接口下拉
-    /// （增删改）+ 预置模板一键新增 + 名称 / Base URL / API Key / 模型名。
+    /// （增删改）+ 名称 / Base URL / API Key / 模型名。
     /// 选中即为当前使用接口。远程接口强制 HTTPS（本地回环除外），防 Key 明文外泄。
     /// </summary>
-    private UIElement BuildCustomApiSection()
+    private StackPanel BuildCustomApiSection()
     {
         var section = new StackPanel { Orientation = Orientation.Vertical };
         section.Children.Add(new Border
@@ -433,24 +518,6 @@ public sealed class SettingsWindow : Window
         section.Children.Add(Theme.Field(Loc.T("已保存接口", "Saved APIs"),
             Theme.Row(8, customDrop, addBtn, deleteBtn), LabelW));
 
-        // 预置模板：只用来新增接口，绝不覆盖已保存接口（旧版会把当前接口改名并清空 Key）。
-        var templatePlaceholder = Loc.T("选择模板新增接口…", "Pick a template to add…");
-        var templateLabels = new[] { templatePlaceholder }
-            .Concat(CustomAiTemplates.All.Select(tpl => tpl.Name)).ToArray();
-        var templateDrop = new DropDown(templateLabels, templatePlaceholder, label =>
-        {
-            var template = CustomAiTemplates.All.FirstOrDefault(tpl => tpl.Name == label);
-            if (template != null) ApplyCustomTemplate(template);
-            _templateDrop?.SetItems(templateLabels, templatePlaceholder);
-        }, 300);
-        _templateDrop = templateDrop;
-        section.Children.Add(Theme.Field(Loc.T("预置模板", "Template"), templateDrop, LabelW));
-        var templateHint = Theme.L(Loc.T(
-            "选模板会新增一个接口（自动填名称 / 地址 / 示例模型，Key 自己填），不会覆盖已保存的接口和 Key；已有同模板接口时直接切换到它。",
-            "Picking a template adds a new API (name / URL / example model prefilled; add your own key). It never overwrites a saved API or its key; if that template already exists, it just switches to it."),
-            12, Theme.Sub);
-        templateHint.TextWrapping = TextWrapping.Wrap;
-        section.Children.Add(templateHint);
         section.Children.Add(new Border { Height = 6 });
 
         var nameBox = Theme.T("", 300);
@@ -547,8 +614,8 @@ public sealed class SettingsWindow : Window
         if (labels.Count == 0)
         {
             _customDrop.SetItems(
-                new[] { Loc.T("（暂无，点新增或选模板）", "(none yet — Add or pick a template)") },
-                Loc.T("（暂无，点新增或选模板）", "(none yet — Add or pick a template)"));
+                new[] { Loc.T("（暂无，请点新增）", "(none yet — click Add)") },
+                Loc.T("（暂无，请点新增）", "(none yet — click Add)"));
             return;
         }
 
@@ -605,8 +672,8 @@ public sealed class SettingsWindow : Window
         if (profile == null)
         {
             _customHint.Text = Loc.T(
-                "还没有自定义接口：点「新增」自己填，或从预置模板选一个。",
-                "No custom API yet: click Add to fill one in, or pick a template.");
+                "还没有自定义接口：点「新增」后填写接口信息。",
+                "No custom API yet: click Add and fill in its details.");
             return;
         }
 
@@ -637,14 +704,50 @@ public sealed class SettingsWindow : Window
         if (persist) PersistApiSection(showToast: false);
     }
 
+    /// <summary>主保存、自动保存与关窗落盘共用的地址安全校验。</summary>
+    private bool ValidateApiSecurity(bool showError = true)
+    {
+        // 所有保存入口（主保存、自动保存、关窗落盘）共用同一套地址校验。
+        _s.Normalize();
+        var insecure = _s.Api.CustomApis.FirstOrDefault(p =>
+            !string.IsNullOrWhiteSpace(p.BaseUrl) && !p.IsUrlSecure);
+        if (insecure != null)
+        {
+            if (showError && !SuppressToastsForTest)
+            {
+                var locate = TranslationProviders.IsCustom(_s.Api.Provider)
+                    ? ""
+                    : Loc.T("请先将翻译引擎切到「自定义 AI」找到该接口；",
+                        "Switch the engine to Custom AI to locate this API; ");
+                ToastWindow.ShowToast(Loc.F(
+                    locate + "自定义接口「{0}」的地址不是 HTTPS，未保存：远程接口必须使用 https:// 地址（本地接口如 Ollama 可用 http://localhost），改好后再保存。",
+                    locate + "Custom API \"{0}\" does not use HTTPS, so nothing was saved: remote APIs must use an https:// URL (local APIs such as Ollama may use http://localhost). Fix it and save again.",
+                    insecure.DisplayName), true);
+            }
+            RefreshCustomHint();
+            return false;
+        }
+
+        if (!CustomApiProfile.IsSecureUrl(_s.Api.BaseUrl))
+        {
+            if (showError && !SuppressToastsForTest)
+                ToastWindow.ShowToast(Loc.T(
+                    "DeepSeek 接口地址不是 HTTPS，未保存：远程接口必须使用 https:// 地址（本地接口可用 http://localhost）。",
+                    "The DeepSeek API URL does not use HTTPS, so nothing was saved: remote APIs must use an https:// URL (local APIs may use http://localhost)."), true);
+            return false;
+        }
+
+        return true;
+    }
+
     /// <summary>
     /// 把 API 区（DeepSeek 配置 + 全部自定义接口及各自 Key）单独落盘并同步运行中配置，
     /// 不影响设置页其他未保存的修改。新增 / 切换 / 删除接口、点保存按钮、关窗口时调用，
     /// 保证粘贴保存的 API 一直存在，不会因切换或新增新接口而消失。
     /// </summary>
-    private void PersistApiSection(bool showToast)
+    private bool PersistApiSection(bool showToast)
     {
-        _s.Api.NormalizeCustomApis();
+        if (!ValidateApiSecurity(showError: true)) return false;
         SettingsStore.SaveApiKey(_s, _keyPassword);
         foreach (var profile in _s.Api.CustomApis)
             SettingsStore.SaveCustomApiKey(profile,
@@ -661,6 +764,7 @@ public sealed class SettingsWindow : Window
                 "已保存：DeepSeek 配置 + {0} 个自定义接口，切换 / 新增不会消失。",
                 "Saved: DeepSeek settings + {0} custom API(s). Switching or adding more will not lose them.",
                 _s.Api.CustomApis.Count), false);
+        return true;
     }
 
     /// <summary>自检钩子：给当前编辑接口填一个测试 Key（不回显内容）。</summary>
@@ -671,6 +775,23 @@ public sealed class SettingsWindow : Window
         RefreshCustomDrop();
         RefreshCustomHint();
     }
+
+    internal void SetCustomBaseUrlForTest(string url)
+    {
+        if (EditingCustom == null) throw new InvalidOperationException("没有正在编辑的自定义接口");
+        EditingCustom.BaseUrl = url;
+        RefreshCustomFields();
+    }
+
+    internal void SetDeepSeekBaseUrlForTest(string url)
+    {
+        if (_baseUrlBox == null) throw new InvalidOperationException("设置页尚未创建");
+        _baseUrlBox.Text = url;
+    }
+
+    internal bool ApiSecurityValidForTest => ValidateApiSecurity(showError: false);
+
+    internal void AddCustomForTest() => AddCustom();
 
     private void AddCustom()
     {
@@ -703,51 +824,6 @@ public sealed class SettingsWindow : Window
         RefreshCustomDrop();
         RefreshCustomFields();
         PersistApiSection(showToast: false);
-    }
-
-    /// <summary>
-    /// 套用预置模板：只新增接口，绝不覆盖已保存接口的名称 / 地址 / 模型 / Key。
-    /// 已有同地址接口时直接切换到它。
-    /// </summary>
-    private void ApplyCustomTemplate(CustomAiTemplate template)
-    {
-        static string Norm(string? url) => (url ?? "").Trim().TrimEnd('/').ToLowerInvariant();
-        var existing = _s.Api.CustomApis.FirstOrDefault(
-            p => Norm(p.BaseUrl) == Norm(template.BaseUrl));
-        if (existing != null)
-        {
-            SelectCustom(existing.Id, persist: false);
-            PersistApiSection(showToast: false);
-            ToastWindow.ShowToast(Loc.F(
-                "已有接口「{0}」，已切换到它，没有覆盖任何配置。",
-                "API \"{0}\" already exists; switched to it without overwriting anything.",
-                existing.DisplayName), false);
-            return;
-        }
-
-        if (_s.Api.CustomApis.Count >= CustomApiProfile.MaxProfiles)
-        {
-            ToastWindow.ShowToast(Loc.F("最多保存 {0} 个自定义接口",
-                "At most {0} custom APIs can be saved", CustomApiProfile.MaxProfiles), true);
-            return;
-        }
-
-        var profile = CustomAiTemplates.CreateProfile(template);
-        _s.Api.CustomApis.Add(profile);
-        _customKeys[profile.Id] = "";
-        SelectCustom(profile.Id, persist: false);
-        PersistApiSection(showToast: false);
-        ToastWindow.ShowToast(Loc.F("已新增接口「{0}」：{1}。请填写接口 Key 后保存。",
-            "Added API \"{0}\": {1}. Add its API key, then Save.",
-            template.Name, template.Note), false);
-    }
-
-    /// <summary>自检钩子：按模板名走与下拉框相同的套用流程。</summary>
-    internal void ApplyCustomTemplateForTest(string templateName)
-    {
-        var template = CustomAiTemplates.All.FirstOrDefault(tpl => tpl.Name == templateName)
-                       ?? throw new InvalidOperationException("找不到模板: " + templateName);
-        ApplyCustomTemplate(template);
     }
 
     /// <summary>自检钩子：当前草稿中的自定义接口（名称 + 是否有 Key），不暴露 Key 内容。</summary>
@@ -803,6 +879,8 @@ public sealed class SettingsWindow : Window
     private async Task TestAsync(string provider, TextBlock? label)
     {
         if (label == null) return;
+        bool isCustom = provider == TranslationProviders.Custom;
+        int seq = isCustom ? ++_testSeqCustom : ++_testSeqDeepSeek;
         label.Foreground = Theme.Sub;
         label.Text = Loc.T("测试中…", "Testing…");
         var probe = Clone(_s);
@@ -812,6 +890,11 @@ public sealed class SettingsWindow : Window
             if (_customKeys.TryGetValue(profile.Id, out var plain))
                 SettingsStore.SaveCustomApiKey(profile, plain);
         var r = await _client.TestAsync(probe, _keyPassword, CancellationToken.None);
+        // 测试期间可能切换了界面语言导致整页重建；不要把结果写到已脱离窗口树的旧控件。
+        var current = isCustom ? _customTestLabel : _testLabel;
+        if (current == null || !ReferenceEquals(current, label)) return;
+        if (seq != (isCustom ? _testSeqCustom : _testSeqDeepSeek)) return;
+        label = current;
         if (r.Ok)
         {
             label.Foreground = new SolidColorBrush(Color.FromRgb(0x8B, 0xE0, 0x9E));
@@ -851,6 +934,8 @@ public sealed class SettingsWindow : Window
             RefreshInputStyleHint();
         }, 230);
         _inputStyleDrop = styleDrop;
+        var inputStyleLabel = Theme.L(Loc.T("语言预设（F9）", "Language preset (F9)"), 13, Theme.Sub);
+        _inputStyleLabel = inputStyleLabel;
         var styleHint = Theme.L("", 12, Theme.Sub);
         styleHint.TextWrapping = TextWrapping.Wrap;
         _inputStyleHint = styleHint;
@@ -871,6 +956,12 @@ public sealed class SettingsWindow : Window
             if (glossBtn != null) glossBtn.Content = GlossaryButtonText(GlossaryCount());
             RefreshPreview();
         }, false, 320);
+        _glossBtn = glossBtn;
+        var glossaryLabel = Theme.L(Loc.T("术语表", "Glossary"), 13, Theme.Sub);
+        _glossaryLabel = glossaryLabel;
+        var glossaryHint = Theme.L("", 12, Theme.Sub);
+        glossaryHint.TextWrapping = TextWrapping.Wrap;
+        _glossaryHint = glossaryHint;
 
         var modeValues = new[] { "translated", "bilingual", "ocr" };
         var modeLabels = new[]
@@ -888,9 +979,15 @@ public sealed class SettingsWindow : Window
 
         var extra = Theme.T(_s.Prompt.ExtraInstruction, double.NaN, true, 3);
         extra.TextChanged += (_, _) => _s.Prompt.ExtraInstruction = extra.Text;
+        _extraBox = extra;
+        var extraLabel = Theme.L(Loc.T("附加指令", "Extra instructions"), 13, Theme.Sub);
+        _extraLabel = extraLabel;
 
         var sys = Theme.T(_s.Prompt.SystemPrompt, double.NaN, true, 5);
         sys.TextChanged += (_, _) => _s.Prompt.SystemPrompt = sys.Text;
+        _sysPromptBox = sys;
+        var sysLabel = Theme.L(Loc.T("自定义提示词", "Custom prompt"), 13, Theme.Sub);
+        _sysPromptLabel = sysLabel;
 
         var simulate = Theme.Chk(
             Loc.F("模拟输入：{0} 译文直接键入游戏（不写剪贴板）",
@@ -907,10 +1004,12 @@ public sealed class SettingsWindow : Window
         var simulateWarning = BuildSimulateWarning();
 
         var advancedContent = new StackPanel { Orientation = Orientation.Vertical };
-        advancedContent.Children.Add(Theme.Field(Loc.T("附加指令", "Extra instructions"), extra, LabelW));
-        advancedContent.Children.Add(Theme.Field(Loc.T("自定义提示词", "Custom prompt"), sys, LabelW));
-        advancedContent.Children.Add(Theme.L(Loc.T("留空时使用内置模板（含分行保持与术语约束）。",
-            "Leave empty to use the built-in template (keeps line breaks and glossary constraints)."), 12, Theme.Sub));
+        advancedContent.Children.Add(Theme.Field(extraLabel, extra, LabelW));
+        advancedContent.Children.Add(Theme.Field(sysLabel, sys, LabelW));
+        var promptAdvancedHint = Theme.L("", 12, Theme.Sub);
+        promptAdvancedHint.TextWrapping = TextWrapping.Wrap;
+        _promptAdvancedHint = promptAdvancedHint;
+        advancedContent.Children.Add(promptAdvancedHint);
         var promptAdvanced = new FoldPanel(Loc.T("高级", "Advanced"), advancedContent)
         {
             Margin = new Thickness(0, 6, 0, 0),
@@ -927,7 +1026,7 @@ public sealed class SettingsWindow : Window
             Theme.Field(screenLabel, Theme.Row(8, sourceLabel, src, Theme.L("→", 13, Theme.Sub), targetLabel, dst), LabelW),
             Theme.Field(inputLabel, Theme.Row(8, Theme.L(Loc.T("源语言", "Source"), 12, Theme.Sub), inSrc,
                 Theme.L("→", 13, Theme.Sub), Theme.L(Loc.T("目标语言", "Target"), 12, Theme.Sub), inDst), LabelW),
-            Theme.Field(Loc.T("语言预设（F9）", "Language preset (F9)"), styleDrop, LabelW),
+            Theme.Field(inputStyleLabel, styleDrop, LabelW),
             styleHint,
             simulate,
             simulateHint,
@@ -935,10 +1034,8 @@ public sealed class SettingsWindow : Window
             new Border { Height = 8 },
             Theme.Field(Loc.T("输出模式", "Output mode"), mode, LabelW),
             modeHint,
-            Theme.Field(Loc.T("术语表", "Glossary"), glossBtn!, LabelW),
-            Theme.L(Loc.T("术语表属于当前目标游戏；切换游戏后显示该游戏自己的词条。",
-                "The glossary belongs to the current target game; switching games shows that game's entries."),
-                12, Theme.Sub),
+            Theme.Field(glossaryLabel, glossBtn!, LabelW),
+            glossaryHint,
             promptAdvanced);
     }
 
@@ -1046,6 +1143,14 @@ public sealed class SettingsWindow : Window
     private void RefreshInputStyleHint()
     {
         if (_inputStyleHint == null) return;
+        if (TranslationProviders.IsFree(_s.Api.Provider))
+        {
+            _inputStyleHint.Text = Loc.T(
+                "当前为 Google / 微软免费翻译：语言风格不可用；仅 DeepSeek AI / 自定义 AI 支持。",
+                "Google / Microsoft free translation does not support language styles; only DeepSeek AI / Custom AI do.");
+            return;
+        }
+
         var preset = InputStylePresets.Resolve(_s.Prompt.InputStyle);
         _inputStyleHint.Text = preset.Description + Loc.T(
             "\n仅用于 F9 输入翻译，不影响 F8 画面翻译；F9 窗口内可用数字键盘的 Num4 和 Num6 两个按键切换。",
@@ -1071,7 +1176,6 @@ public sealed class SettingsWindow : Window
         RefreshInputStyleControls();
     }
 
-    /// <summary>自检钩子：当前草稿中的语言预设代码。</summary>
     /// <summary>启动页 / 托盘切换翻译引擎后同步设置页草稿与引擎下拉框，避免保存时覆盖回旧引擎。</summary>
     internal void SyncProviderFrom(AppSettings live)
     {
@@ -1079,10 +1183,35 @@ public sealed class SettingsWindow : Window
         _providerDrop?.SetItems(
             TranslationProviders.All.Select(code => TranslationProviders.Display(code)).ToArray(),
             TranslationProviders.Display(_s.Api.Provider));
+        RefreshProviderDependentUi();
     }
 
     /// <summary>自检钩子：当前草稿中的翻译引擎代码。</summary>
     internal string ProviderValueForTest => _s.Api.Provider;
+
+    internal string ProviderDropValueForTest => _providerDrop?.Value ?? "";
+
+    internal string ProviderHintForTest => _providerHint?.Text ?? "";
+
+    internal Visibility CustomSectionVisibilityForTest =>
+        _customSection?.Visibility ?? Visibility.Collapsed;
+
+    internal bool InputStyleEnabledForTest => _inputStyleDrop?.IsEnabled == true;
+
+    internal bool GlossaryEnabledForTest => _glossBtn?.IsEnabled == true;
+
+    internal bool ExtraInstructionEnabledForTest => _extraBox?.IsEnabled == true;
+
+    internal bool CustomPromptEnabledForTest => _sysPromptBox?.IsEnabled == true;
+
+    internal void SetProviderForTest(string code)
+    {
+        _s.Api.Provider = TranslationProviders.Normalize(code);
+        _providerDrop?.SetItems(
+            TranslationProviders.All.Select(c => TranslationProviders.Display(c)).ToArray(),
+            TranslationProviders.Display(_s.Api.Provider));
+        ApplyProvider(_s.Api.Provider);
+    }
 
     internal string InputStyleValueForTest => _s.Prompt.InputStyle;
 
@@ -1331,7 +1460,6 @@ public sealed class SettingsWindow : Window
         _hotkeyTranslateBtn = Theme.Btn(_s.Hotkeys.TranslateText, StartCaptureTranslate, false, 150);
         _hotkeyInputBtn = Theme.Btn(_s.Hotkeys.InputText, StartCaptureInput, false, 150);
         _hotkeyRegionBtn = Theme.Btn(_s.Hotkeys.RegionText, StartCaptureRegion, false, 150);
-        _hotkeyEngineBtn = Theme.Btn(_s.Hotkeys.EngineText, StartCaptureEngine, false, 150);
 
         var hint = Theme.L(Loc.T(
             "点击后按下目标按键组合（可含 Ctrl / Alt / Shift 修饰键）；也支持鼠标滚轮按下、鼠标侧键1、鼠标侧键2；按 Esc 取消录制。",
@@ -1339,12 +1467,6 @@ public sealed class SettingsWindow : Window
             12, Theme.Sub);
 
         var clearRegion = Theme.Btn(Loc.T("清除", "Clear"), ClearRegionHotkey, false, 64);
-        var clearEngine = Theme.Btn(Loc.T("清除", "Clear"), ClearEngineHotkey, false, 64);
-        var engineHotkeyHint = Theme.L(Loc.T(
-            "默认不绑定；绑定后可在游戏内循环切换翻译引擎（DeepSeek AI → Google 免费翻译 → 微软免费翻译 → 自定义 AI），气泡提示当前引擎并立即保存。不绑定时用启动页或托盘菜单切换即可。",
-            "Not bound by default. Once bound, press it in-game to cycle engines (DeepSeek AI → Google Translate (free) → Microsoft Translator (free) → Custom AI), with a toast showing the current engine; the choice saves immediately. Without it, switch from the startup page or tray menu."),
-            12, Theme.Sub);
-        engineHotkeyHint.TextWrapping = TextWrapping.Wrap;
         var regionHotkeyHint = Theme.L(Loc.T(
             "默认不绑定；绑定后可在游戏内直接按该键重新框选识别区域，适合不方便切到托盘菜单的时候。",
             "Not bound by default; once bound, press it in-game to re-select the capture region without using the tray menu."),
@@ -1385,9 +1507,6 @@ public sealed class SettingsWindow : Window
             Theme.Field(Loc.T("重新选区热键", "Select-region hotkey"), Theme.Row(10, _hotkeyRegionBtn, clearRegion),
                 LabelW),
             regionHotkeyHint,
-            Theme.Field(Loc.T("切换引擎热键", "Switch-engine hotkey"), Theme.Row(10, _hotkeyEngineBtn, clearEngine),
-                LabelW),
-            engineHotkeyHint,
             hint,
             new Border { Height = 10 },
             Theme.Field(Loc.T("识别区域", "Capture region"), regionRow, LabelW),
@@ -1441,22 +1560,6 @@ public sealed class SettingsWindow : Window
         _capturingHotkey = 3;
         if (_hotkeyRegionBtn != null) _hotkeyRegionBtn.Content = Loc.T("按下按键…", "Press a key…");
         Focus();
-    }
-
-    private void StartCaptureEngine()
-    {
-        _capturingHotkey = 4;
-        if (_hotkeyEngineBtn != null) _hotkeyEngineBtn.Content = Loc.T("按下按键…", "Press a key…");
-        Focus();
-    }
-
-    /// <summary>把「切换引擎」热键清除为未绑定。</summary>
-    private void ClearEngineHotkey()
-    {
-        _s.Hotkeys.EngineVk = 0;
-        _s.Hotkeys.EngineMods = 0;
-        if (_hotkeyEngineBtn != null) _hotkeyEngineBtn.Content = _s.Hotkeys.EngineText;
-        if (_capturingHotkey == 4) _capturingHotkey = 0;
     }
 
     /// <summary>把「重新选区」热键清除为未绑定。</summary>
@@ -1539,13 +1642,6 @@ public sealed class SettingsWindow : Window
             _s.Hotkeys.RegionMods = mods;
             if (_hotkeyRegionBtn != null) _hotkeyRegionBtn.Content = KeyName.Format(mods, vk);
         }
-        else if (_capturingHotkey == 4)
-        {
-            _s.Hotkeys.EngineVk = vk;
-            _s.Hotkeys.EngineMods = mods;
-            if (_hotkeyEngineBtn != null) _hotkeyEngineBtn.Content = KeyName.Format(mods, vk);
-        }
-
         _capturingHotkey = 0;
     }
 
@@ -1555,7 +1651,6 @@ public sealed class SettingsWindow : Window
         if (_hotkeyTranslateBtn != null) _hotkeyTranslateBtn.Content = _s.Hotkeys.TranslateText;
         if (_hotkeyInputBtn != null) _hotkeyInputBtn.Content = _s.Hotkeys.InputText;
         if (_hotkeyRegionBtn != null) _hotkeyRegionBtn.Content = _s.Hotkeys.RegionText;
-        if (_hotkeyEngineBtn != null) _hotkeyEngineBtn.Content = _s.Hotkeys.EngineText;
     }
 
     private UIElement BuildAboutCard()
@@ -1646,19 +1741,7 @@ public sealed class SettingsWindow : Window
     private void Save()
     {
         _s.Normalize();
-        // 远程自定义接口强制 HTTPS：地址不合规时拦下保存并说明原因，防止 Key 明文外泄；
-        // 本地回环接口（Ollama）允许 HTTP。未填地址的空接口不拦（还没配置完）。
-        var insecure = _s.Api.CustomApis.FirstOrDefault(p =>
-            !string.IsNullOrWhiteSpace(p.BaseUrl) && !p.IsUrlSecure);
-        if (insecure != null)
-        {
-            ToastWindow.ShowToast(Loc.F(
-                "自定义接口「{0}」的地址不是 HTTPS，未保存：远程接口必须使用 https:// 地址（本地接口如 Ollama 可用 http://localhost），改好后再保存。",
-                "Custom API \"{0}\" does not use HTTPS, so nothing was saved: remote APIs must use an https:// URL (local APIs such as Ollama may use http://localhost). Fix it and save again.",
-                insecure.DisplayName), true);
-            RefreshCustomHint();
-            return;
-        }
+        if (!ValidateApiSecurity(showError: true)) return;
 
         if (string.IsNullOrWhiteSpace(_s.Prompt.TargetLanguage)) _s.Prompt.TargetLanguage = Languages.Chinese;
         SettingsStore.SaveApiKey(_s, _keyPassword);

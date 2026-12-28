@@ -35,6 +35,19 @@ public static class TranslationProviders
 
     public static bool IsCustom(string? value) => Normalize(value) == Custom;
 
+    /// <summary>免费翻译只做文本翻译，不读取 F9 语言风格、术语表和自定义提示词。</summary>
+    public static bool SupportsPromptFeatures(string? value) => !IsFree(value);
+
+    /// <summary>DeepSeek 已配置 Key 且接口地址符合 HTTPS 要求。</summary>
+    public static bool IsDeepSeekReady(AppSettings s) =>
+        !string.IsNullOrWhiteSpace(SettingsStore.ReadApiKey(s)) &&
+        CustomApiProfile.IsSecureUrl(s.Api.BaseUrl);
+
+    /// <summary>自定义接口已填写完整、地址安全且有 Key（本地接口可免 Key）。</summary>
+    public static bool IsCustomApiReady(CustomApiProfile? profile) =>
+        profile is { IsConfigured: true } && profile.IsUrlSecure &&
+        (profile.IsLocal || !string.IsNullOrWhiteSpace(SettingsStore.ReadCustomApiKey(profile)));
+
     /// <summary>
     /// 循环切换的下一个引擎：DeepSeek → Google 免费 → 微软免费 → 自定义 AI → DeepSeek…
     /// 没有已保存的自定义接口时跳过自定义一档，保持原三引擎循环。
@@ -55,8 +68,18 @@ public static class TranslationProviders
         _ => Display(s.Api.Provider),
     };
 
-    /// <summary>引擎显示名（不带具体接口）：设置页下拉等处用。</summary>
+    /// <summary>引擎显示名（带用户可见的能力备注）：下拉、托盘与提示等处用。</summary>
     public static string Display(string? value) => Normalize(value) switch
+    {
+        Google => Loc.T("Google 免费翻译（效果差）（需外网）",
+            "Google Translate (free) (lower quality) (needs proxy)"),
+        Microsoft => Loc.T("微软免费翻译（效果差）", "Microsoft Translator (free) (lower quality)"),
+        Custom => Loc.T("自定义 AI", "Custom AI"),
+        _ => Loc.T("DeepSeek AI（默认）（推荐）", "DeepSeek AI (default) (recommended)"),
+    };
+
+    /// <summary>不带能力备注的短名称，用于已有完整说明的句子内部。</summary>
+    public static string ShortDisplay(string? value) => Normalize(value) switch
     {
         Google => Loc.T("Google 免费翻译", "Google Translate (free)"),
         Microsoft => Loc.T("微软免费翻译", "Microsoft Translator (free)"),
@@ -453,6 +476,18 @@ public sealed class FreeTranslateClient
             _ => new[] { "en-US", "ja", "ko", "ru", "zh-Hans-CN" },
         };
 
+    /// <summary>按 Windows OCR 的最大图像边长等比缩小，避免大选区直接抛异常。</summary>
+    internal static (uint Width, uint Height) FitOcrSize(uint width, uint height, uint maxDimension)
+    {
+        if (width == 0 || height == 0 || maxDimension == 0 ||
+            (width <= maxDimension && height <= maxDimension))
+            return (width, height);
+
+        double scale = Math.Min((double)maxDimension / width, (double)maxDimension / height);
+        return ((uint)Math.Max(1, Math.Floor(width * scale)),
+            (uint)Math.Max(1, Math.Floor(height * scale)));
+    }
+
     private static async Task<string> OcrAsync(byte[] png, string source, CancellationToken ct)
     {
         SoftwareBitmap bitmap;
@@ -467,11 +502,33 @@ public sealed class FreeTranslateClient
 
             stream.Seek(0);
             var decoder = await BitmapDecoder.CreateAsync(stream);
-            var decoded = await decoder.GetSoftwareBitmapAsync();
-            bitmap = decoded.BitmapPixelFormat == BitmapPixelFormat.Bgra8
-                ? decoded
-                : SoftwareBitmap.Convert(decoded, BitmapPixelFormat.Bgra8,
-                    BitmapAlphaMode.Premultiplied);
+            var (scaledWidth, scaledHeight) = FitOcrSize(
+                decoder.PixelWidth, decoder.PixelHeight, OcrEngine.MaxImageDimension);
+            if (scaledWidth != decoder.PixelWidth || scaledHeight != decoder.PixelHeight)
+            {
+                var transform = new BitmapTransform
+                {
+                    ScaledWidth = scaledWidth,
+                    ScaledHeight = scaledHeight,
+                };
+                bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Premultiplied, transform, ExifOrientationMode.IgnoreExifOrientation,
+                    ColorManagementMode.DoNotColorManage);
+            }
+            else
+            {
+                var decoded = await decoder.GetSoftwareBitmapAsync();
+                if (decoded.BitmapPixelFormat == BitmapPixelFormat.Bgra8)
+                {
+                    bitmap = decoded;
+                }
+                else
+                {
+                    bitmap = SoftwareBitmap.Convert(decoded, BitmapPixelFormat.Bgra8,
+                        BitmapAlphaMode.Premultiplied);
+                    decoded.Dispose();
+                }
+            }
         }
 
         using (bitmap)

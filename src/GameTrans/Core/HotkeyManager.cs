@@ -21,7 +21,6 @@ public sealed class HotkeyManager : IDisposable
     private const int IdTranslate = 0x4A01;
     private const int IdInput = 0x4A02;
     private const int IdRegion = 0x4A03;
-    private const int IdEngine = 0x4A04;
     private const int PollIntervalMs = 15;
     private const string PollThreadName = "GameTrans.HotkeyPoll";
 
@@ -44,7 +43,6 @@ public sealed class HotkeyManager : IDisposable
     public event Action? TranslatePressed;
     public event Action? InputPressed;
     public event Action? RegionPressed;
-    public event Action? EnginePressed;
 
     /// <summary>翻译热键是否由 RegisterHotKey 原生注册成功（否则为轮询兼容模式）。</summary>
     public bool TranslateRegisteredNatively { get; private set; }
@@ -54,9 +52,6 @@ public sealed class HotkeyManager : IDisposable
 
     /// <summary>选区热键是否由 RegisterHotKey 原生注册成功；未绑定或为鼠标键时为 false。</summary>
     public bool RegionRegisteredNatively { get; private set; }
-
-    /// <summary>切换引擎热键是否由 RegisterHotKey 原生注册成功；未绑定或为鼠标键时为 false。</summary>
-    public bool EngineRegisteredNatively { get; private set; }
 
     private sealed class Binding
     {
@@ -93,17 +88,17 @@ public sealed class HotkeyManager : IDisposable
     }
 
     /// <summary>
-    /// 注册（或重新注册）热键。<paramref name="regionVk"/> / <paramref name="engineVk"/> 为 0 表示不绑定该可选热键；
+    /// 注册（或重新注册）热键。<paramref name="regionVk"/> 为 0 表示不绑定「重新选区」热键（默认）；
     /// 返回值区分「原生注册全部成功」「仅轮询兼容」「配置错误」三种情况：
     /// 配置错误（热键重复等）需要用户处理；轮询兼容不是致命错误，功能仍可用。
     /// </summary>
     public HotkeyRegistration Register(uint translateMods, uint translateVk, uint inputMods, uint inputVk,
-        uint regionMods = 0, uint regionVk = 0, uint engineMods = 0, uint engineVk = 0)
+        uint regionMods = 0, uint regionVk = 0)
     {
         Unregister();
         var errors = new List<string>();
         var notes = new List<string>();
-        var bindings = new List<Binding>(4);
+        var bindings = new List<Binding>(3);
 
         var translate = AddBinding(bindings, IdTranslate, translateMods, translateVk,
             Loc.T("翻译", "Translate"), () => TranslatePressed?.Invoke(), optional: false, errors, notes);
@@ -111,13 +106,10 @@ public sealed class HotkeyManager : IDisposable
             Loc.T("输入", "Input"), () => InputPressed?.Invoke(), optional: false, errors, notes);
         var region = AddBinding(bindings, IdRegion, regionMods, regionVk,
             Loc.T("重新选区", "Select region"), () => RegionPressed?.Invoke(), optional: true, errors, notes);
-        var engine = AddBinding(bindings, IdEngine, engineMods, engineVk,
-            Loc.T("切换引擎", "Switch engine"), () => EnginePressed?.Invoke(), optional: true, errors, notes);
 
         TranslateRegisteredNatively = translate is { IsMouse: false, RegisteredNatively: true };
         InputRegisteredNatively = input is { IsMouse: false, RegisteredNatively: true };
         RegionRegisteredNatively = region is { IsMouse: false, RegisteredNatively: true };
-        EngineRegisteredNatively = engine is { IsMouse: false, RegisteredNatively: true };
 
         Volatile.Write(ref _bindings, bindings.ToArray());
         SyncPollThread();
@@ -138,7 +130,7 @@ public sealed class HotkeyManager : IDisposable
     {
         if (vk == 0)
         {
-            // 可选热键（重新选区 / 切换引擎）未绑定不是错误
+            // 可选热键（重新选区）默认不绑定，未设置不是错误
             if (!optional) errors.Add(Loc.F("{0}热键未设置", "{0} hotkey is not set", label));
             return null;
         }
@@ -392,12 +384,10 @@ public sealed class HotkeyManager : IDisposable
         if (TranslateRegisteredNatively) Win32.UnregisterHotKey(_source.Handle, IdTranslate);
         if (InputRegisteredNatively) Win32.UnregisterHotKey(_source.Handle, IdInput);
         if (RegionRegisteredNatively) Win32.UnregisterHotKey(_source.Handle, IdRegion);
-        if (EngineRegisteredNatively) Win32.UnregisterHotKey(_source.Handle, IdEngine);
 
         TranslateRegisteredNatively = false;
         InputRegisteredNatively = false;
         RegionRegisteredNatively = false;
-        EngineRegisteredNatively = false;
     }
 
     public void Dispose()

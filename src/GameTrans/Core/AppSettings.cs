@@ -87,7 +87,6 @@ public sealed class AppSettings
         if (Hotkeys.TranslateVk == 0) Hotkeys.TranslateVk = 0x77; // F8
         if (Hotkeys.InputVk == 0) Hotkeys.InputVk = 0x78;         // F9
         if (Hotkeys.RegionVk == 0) Hotkeys.RegionMods = 0;        // 0 = 未绑定，保持可选
-        if (Hotkeys.EngineVk == 0) Hotkeys.EngineMods = 0;        // 0 = 未绑定（用户清除后不强制恢复默认）
 
         Games ??= new GamesOptions();
         Games.Normalize();
@@ -326,10 +325,6 @@ public sealed class HotkeyOptions
     public uint RegionVk { get; set; }
     public uint RegionMods { get; set; }
 
-    /// <summary>循环切换翻译引擎的热键（DeepSeek → Google 免费 → 微软免费 → 自定义 AI）；默认不绑定（0），用户可在设置里自行录制。</summary>
-    public uint EngineVk { get; set; }
-    public uint EngineMods { get; set; }
-
     [JsonIgnore]
     public string TranslateText => KeyName.Format(TranslateMods, TranslateVk);
 
@@ -342,11 +337,6 @@ public sealed class HotkeyOptions
     [JsonIgnore]
     public string RegionText => RegionVk == 0 ? Loc.T("未绑定", "Not bound") : KeyName.Format(RegionMods, RegionVk);
 
-    [JsonIgnore]
-    public bool HasEngineHotkey => EngineVk != 0;
-
-    [JsonIgnore]
-    public string EngineText => EngineVk == 0 ? Loc.T("未绑定", "Not bound") : KeyName.Format(EngineMods, EngineVk);
 }
 
 public sealed class RegionOptions

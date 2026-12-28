@@ -126,6 +126,17 @@ public sealed class DeepSeekClient
         error = null;
         if (!TranslationProviders.IsCustom(s.Api.Provider))
         {
+            var deepSeekUrl = string.IsNullOrWhiteSpace(s.Api.BaseUrl)
+                ? ApiSites.Resolve(s.Api.Site).BaseUrl
+                : s.Api.BaseUrl.Trim();
+            // DeepSeek 的自定义网关同样不能经明文 HTTP 携带 API Key。
+            if (!CustomApiProfile.IsSecureUrl(deepSeekUrl))
+            {
+                error = Loc.T("DeepSeek 接口地址不是 HTTPS：为防止 API Key 明文外泄，远程接口必须使用 https:// 地址（本地接口可用 http://localhost）。请到设置里修改接口地址",
+                    "The DeepSeek API URL does not use HTTPS. To keep the API key from leaking in plain text, remote APIs must use an https:// URL (local APIs may use http://localhost). Fix the URL in Settings.");
+                return null;
+            }
+
             if (string.IsNullOrWhiteSpace(deepSeekApiKey))
             {
                 error = Loc.T("未配置 API Key，请到设置里填写",
@@ -133,7 +144,7 @@ public sealed class DeepSeekClient
                 return null;
             }
 
-            return new AiTarget(s.Api.BaseUrl, s.Api.Model, deepSeekApiKey.Trim(), IsCustom: false);
+            return new AiTarget(deepSeekUrl, s.Api.Model, deepSeekApiKey.Trim(), IsCustom: false);
         }
 
         var profile = s.Api.CurrentCustomApi;
