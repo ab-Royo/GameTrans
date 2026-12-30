@@ -119,6 +119,13 @@ public static class SettingsStore
     public static string ReadCustomApiKey(CustomApiProfile? profile) =>
         profile == null ? "" : UnprotectKey(profile.ApiKeyProtected);
 
+    /// <summary>保存自定义语音接口的 API Key（DPAPI 加密）。</summary>
+    public static void SaveVoiceApiKey(AppSettings s, string plain) =>
+        s.Voice.CustomApiKeyProtected = ProtectKey(plain);
+
+    /// <summary>读取自定义语音接口的 API Key 明文（仅内存使用）。</summary>
+    public static string ReadVoiceApiKey(AppSettings s) => UnprotectKey(s.Voice.CustomApiKeyProtected);
+
     private static string ProtectKey(string plain)
     {
         if (string.IsNullOrWhiteSpace(plain)) return "";

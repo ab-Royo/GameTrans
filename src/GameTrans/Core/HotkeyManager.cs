@@ -21,6 +21,7 @@ public sealed class HotkeyManager : IDisposable
     private const int IdTranslate = 0x4A01;
     private const int IdInput = 0x4A02;
     private const int IdRegion = 0x4A03;
+    private const int IdVoice = 0x4A04;
     private const int PollIntervalMs = 15;
     private const string PollThreadName = "GameTrans.HotkeyPoll";
 
@@ -44,6 +45,12 @@ public sealed class HotkeyManager : IDisposable
     public event Action? InputPressed;
     public event Action? RegionPressed;
 
+    /// <summary>语音热键按下（开始录音）。按住型热键只走轮询，因为 RegisterHotKey 收不到松开事件。</summary>
+    public event Action? VoicePressed;
+
+    /// <summary>语音热键松开（停止录音并识别翻译）。</summary>
+    public event Action? VoiceReleased;
+
     /// <summary>翻译热键是否由 RegisterHotKey 原生注册成功（否则为轮询兼容模式）。</summary>
     public bool TranslateRegisteredNatively { get; private set; }
 
@@ -62,6 +69,10 @@ public sealed class HotkeyManager : IDisposable
         public string Label = "";
         public bool IsMouse;
         public bool RegisteredNatively;
+
+        /// <summary>按住型绑定（语音）：按下与松开都要触发，只走轮询。</summary>
+        public bool IsHold;
+        public Action? FireRelease;
 
         /// <summary>上一轮轮询时的按下状态（0/1），由轮询线程独占写入。</summary>
         public int WasDown;
@@ -93,12 +104,12 @@ public sealed class HotkeyManager : IDisposable
     /// 配置错误（热键重复等）需要用户处理；轮询兼容不是致命错误，功能仍可用。
     /// </summary>
     public HotkeyRegistration Register(uint translateMods, uint translateVk, uint inputMods, uint inputVk,
-        uint regionMods = 0, uint regionVk = 0)
+        uint regionMods = 0, uint regionVk = 0, uint voiceMods = 0, uint voiceVk = 0)
     {
         Unregister();
         var errors = new List<string>();
         var notes = new List<string>();
-        var bindings = new List<Binding>(3);
+        var bindings = new List<Binding>(4);
 
         var translate = AddBinding(bindings, IdTranslate, translateMods, translateVk,
             Loc.T("翻译", "Translate"), () => TranslatePressed?.Invoke(), optional: false, errors, notes);
@@ -106,6 +117,9 @@ public sealed class HotkeyManager : IDisposable
             Loc.T("输入", "Input"), () => InputPressed?.Invoke(), optional: false, errors, notes);
         var region = AddBinding(bindings, IdRegion, regionMods, regionVk,
             Loc.T("重新选区", "Select region"), () => RegionPressed?.Invoke(), optional: true, errors, notes);
+        AddBinding(bindings, IdVoice, voiceMods, voiceVk,
+            Loc.T("语音翻译", "Voice translation"), () => VoicePressed?.Invoke(), optional: true,
+            errors, notes, hold: true, fireRelease: () => VoiceReleased?.Invoke());
 
         TranslateRegisteredNatively = translate is { IsMouse: false, RegisteredNatively: true };
         InputRegisteredNatively = input is { IsMouse: false, RegisteredNatively: true };
@@ -126,7 +140,8 @@ public sealed class HotkeyManager : IDisposable
     }
 
     private Binding? AddBinding(List<Binding> bindings, int id, uint mods, uint vk, string label, Action fire,
-        bool optional, List<string> errors, List<string> notes)
+        bool optional, List<string> errors, List<string> notes, bool hold = false,
+        Action? fireRelease = null)
     {
         if (vk == 0)
         {
@@ -152,13 +167,16 @@ public sealed class HotkeyManager : IDisposable
             Fire = fire,
             Label = label,
             IsMouse = Win32.IsMouseVk(vk),
+            IsHold = hold,
+            FireRelease = fireRelease,
             // 注册瞬间已经按住时不要立刻触发一次
             WasDown = Win32.IsKeyDown((int)vk) ? 1 : 0,
         };
         bindings.Add(binding);
 
-        // 鼠标键注册不会产生 WM_HOTKEY，只依赖轮询
-        if (binding.IsMouse) return binding;
+        // 鼠标键注册不会产生 WM_HOTKEY，只依赖轮询；
+        // 按住型热键（语音）需要松开事件，RegisterHotKey 给不了，同样只走轮询。
+        if (binding.IsMouse || binding.IsHold) return binding;
 
         bool ok = Win32.RegisterHotKey(_source.Handle, id, mods | Win32.MOD_NOREPEAT, vk);
         binding.RegisteredNatively = ok;
@@ -289,12 +307,19 @@ public sealed class HotkeyManager : IDisposable
                 continue;
             }
 
+            if (!down && wasDown && b.IsHold && !suspended)
+            {
+                Volatile.Write(ref b.WasDown, 0);
+                PostFire(b, fromPoll: true, release: true);
+                continue;
+            }
+
             Volatile.Write(ref b.WasDown, down ? 1 : 0);
         }
     }
 
     /// <summary>把轮询结果派发到 UI 线程执行（热键回调会操作窗口/托盘等 UI 对象）。</summary>
-    private void PostFire(Binding binding, bool fromPoll)
+    private void PostFire(Binding binding, bool fromPoll, bool release = false)
     {
         if (_dispatcher.HasShutdownStarted) return;
 
@@ -314,6 +339,12 @@ public sealed class HotkeyManager : IDisposable
                     Volatile.Write(ref binding.LastPollFireTick, now);
                 }
 
+                if (release)
+                {
+                    try { binding.FireRelease?.Invoke(); }
+                    catch (Exception ex) { Log.Error($"热键 {binding.Label} 松开回调异常: " + ex); }
+                    return;
+                }
                 Fire(binding, fromPoll, now);
             }));
         }

@@ -21,12 +21,14 @@ public sealed class SettingsWindow : Window
     // 所有可复用状态都由 BuildBody 重建，切换界面语言时整页重建，避免控件被重复挂载。
     private PasswordBox? _keyBox;
     private string _keyPassword = "";
+    private string _voiceKeyPassword = "";
     private OverlayContent? _preview;
     private TextBlock? _testLabel;
     private TextBlock? _regionLabel;
     private Button? _hotkeyTranslateBtn;
     private Button? _hotkeyInputBtn;
     private Button? _hotkeyRegionBtn;
+    private Button? _hotkeyVoiceBtn;
     private DropDown? _providerDrop;
     private TextBlock? _providerHint;
     private TextBlock? _customTestLabel;
@@ -70,7 +72,7 @@ public sealed class SettingsWindow : Window
     private int _testSeqCustom;
     internal bool SuppressToastsForTest { get; set; }
 
-    private int _capturingHotkey; // 0=无 1=翻译 2=输入 3=重新选区
+    private int _capturingHotkey; // 0=无 1=翻译 2=输入 3=重新选区 4=语音翻译
 
     /// <summary>英文标签更长，标签列适当加宽。</summary>
     private static double LabelW => Loc.IsEnglish ? 122 : 88;
@@ -85,6 +87,7 @@ public sealed class SettingsWindow : Window
         _onRestartElevated = onRestartElevated;
         _languageAtOpen = _s.Ui.Language;
         _keyPassword = SettingsStore.ReadApiKey(_s);
+        _voiceKeyPassword = SettingsStore.ReadVoiceApiKey(_s);
         foreach (var profile in _s.Api.CustomApis)
             _customKeys[profile.Id] = SettingsStore.ReadCustomApiKey(profile);
         _editingCustomId = _s.Api.CurrentCustomApi?.Id;
@@ -1455,11 +1458,40 @@ public sealed class SettingsWindow : Window
 
     // ---------------- 热键 / 区域 ----------------
 
+    private TextBox VoiceTextBox(string value, Action<string> onChange)
+    {
+        var box = Theme.T("", 340);
+        box.Text = value;
+        box.TextChanged += (_, _) => onChange(box.Text);
+        return box;
+    }
+
+    private PasswordBox VoiceKeyBox()
+    {
+        var box = new PasswordBox
+        {
+            Password = _voiceKeyPassword,
+            Width = 340,
+            FontFamily = Theme.Mono,
+            FontSize = 13,
+            PasswordChar = '●',
+            Padding = new Thickness(6, 4, 6, 4),
+            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1B1D23")!),
+            Foreground = Theme.Text,
+            BorderBrush = Theme.Line,
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        box.PasswordChanged += (_, _) => _voiceKeyPassword = box.Password;
+        return box;
+    }
+
     private UIElement BuildHotkeyCard()
     {
         _hotkeyTranslateBtn = Theme.Btn(_s.Hotkeys.TranslateText, StartCaptureTranslate, false, 150);
         _hotkeyInputBtn = Theme.Btn(_s.Hotkeys.InputText, StartCaptureInput, false, 150);
         _hotkeyRegionBtn = Theme.Btn(_s.Hotkeys.RegionText, StartCaptureRegion, false, 150);
+        _hotkeyVoiceBtn = Theme.Btn(_s.Hotkeys.VoiceText, StartCaptureVoice, false, 150);
 
         var hint = Theme.L(Loc.T(
             "点击后按下目标按键组合（可含 Ctrl / Alt / Shift 修饰键）；也支持鼠标滚轮按下、鼠标侧键1、鼠标侧键2；按 Esc 取消录制。",
@@ -1506,6 +1538,28 @@ public sealed class SettingsWindow : Window
                     12, Theme.Sub)), LabelW),
             Theme.Field(Loc.T("重新选区热键", "Select-region hotkey"), Theme.Row(10, _hotkeyRegionBtn, clearRegion),
                 LabelW),
+            Theme.Field(Loc.T("语音翻译热键", "Voice hotkey"), Theme.Row(10, _hotkeyVoiceBtn,
+                Theme.L(Loc.T("按住说话，松手识别翻译并复制到剪贴板（需 DeepSeek Key）",
+                    "Hold to speak; release to recognize, translate and copy (DeepSeek key required)"),
+                    12, Theme.Sub)), LabelW),
+            Theme.Field(Loc.T("语音目标语言", "Voice target language"),
+                Theme.Row(10, LanguageDrop(_s.Voice.TargetLanguage, false,
+                    code => _s.Voice.TargetLanguage = code, 150),
+                    Theme.L(Loc.T("说话后翻译成这种语言并复制", "Speech is translated into this language and copied"),
+                        12, Theme.Sub)), LabelW),
+            Theme.Field(Loc.T("语音识别接口", "Voice recognition API"),
+                Theme.Row(10, MappedDrop(
+                    new[] { "deepseek", "custom" },
+                    new[] { Loc.T("DeepSeek（与翻译共用 Key）", "DeepSeek (shares translation key)"),
+                            Loc.T("自定义接口（OpenAI 兼容）", "Custom API (OpenAI compatible)") },
+                    _s.Voice.Provider, v => _s.Voice.Provider = v, 260),
+                    Theme.L(Loc.T("自定义可接 Whisper 等语音服务", "Custom fits Whisper-style services"),
+                        12, Theme.Sub)), LabelW),
+            Theme.Field(Loc.T("自定义语音地址", "Custom voice URL"), VoiceTextBox(
+                _s.Voice.CustomBaseUrl, v => _s.Voice.CustomBaseUrl = v), LabelW),
+            Theme.Field(Loc.T("自定义语音模型", "Custom voice model"), VoiceTextBox(
+                _s.Voice.CustomModel, v => _s.Voice.CustomModel = v), LabelW),
+            Theme.Field(Loc.T("自定义语音 Key", "Custom voice key"), VoiceKeyBox(), LabelW),
             regionHotkeyHint,
             hint,
             new Border { Height = 10 },
@@ -1559,6 +1613,13 @@ public sealed class SettingsWindow : Window
     {
         _capturingHotkey = 3;
         if (_hotkeyRegionBtn != null) _hotkeyRegionBtn.Content = Loc.T("按下按键…", "Press a key…");
+        Focus();
+    }
+
+    private void StartCaptureVoice()
+    {
+        _capturingHotkey = 4;
+        if (_hotkeyVoiceBtn != null) _hotkeyVoiceBtn.Content = Loc.T("按下按键…", "Press a key…");
         Focus();
     }
 
@@ -1642,6 +1703,12 @@ public sealed class SettingsWindow : Window
             _s.Hotkeys.RegionMods = mods;
             if (_hotkeyRegionBtn != null) _hotkeyRegionBtn.Content = KeyName.Format(mods, vk);
         }
+        else if (_capturingHotkey == 4)
+        {
+            _s.Hotkeys.VoiceVk = vk;
+            _s.Hotkeys.VoiceMods = mods;
+            if (_hotkeyVoiceBtn != null) _hotkeyVoiceBtn.Content = KeyName.Format(mods, vk);
+        }
         _capturingHotkey = 0;
     }
 
@@ -1651,6 +1718,7 @@ public sealed class SettingsWindow : Window
         if (_hotkeyTranslateBtn != null) _hotkeyTranslateBtn.Content = _s.Hotkeys.TranslateText;
         if (_hotkeyInputBtn != null) _hotkeyInputBtn.Content = _s.Hotkeys.InputText;
         if (_hotkeyRegionBtn != null) _hotkeyRegionBtn.Content = _s.Hotkeys.RegionText;
+        if (_hotkeyVoiceBtn != null) _hotkeyVoiceBtn.Content = _s.Hotkeys.VoiceText;
     }
 
     private UIElement BuildAboutCard()
@@ -1745,6 +1813,7 @@ public sealed class SettingsWindow : Window
 
         if (string.IsNullOrWhiteSpace(_s.Prompt.TargetLanguage)) _s.Prompt.TargetLanguage = Languages.Chinese;
         SettingsStore.SaveApiKey(_s, _keyPassword);
+        SettingsStore.SaveVoiceApiKey(_s, _voiceKeyPassword);
         foreach (var profile in _s.Api.CustomApis)
             SettingsStore.SaveCustomApiKey(profile,
                 _customKeys.TryGetValue(profile.Id, out var plain) ? plain : "");

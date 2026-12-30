@@ -11,6 +11,7 @@ public sealed class AppSettings
     public OverlayOptions Overlay { get; set; } = new();
     public HotkeyOptions Hotkeys { get; set; } = new();
     public BehaviorOptions Behavior { get; set; } = new();
+    public VoiceOptions Voice { get; set; } = new();
 
     /// <summary>目标游戏列表与当前选择；识别区域、术语表按游戏分别保存。</summary>
     public GamesOptions Games { get; set; } = new();
@@ -42,6 +43,14 @@ public sealed class AppSettings
     /// <summary>夹紧取值范围，避免手改配置文件后崩溃。</summary>
     public void Normalize()
     {
+        Voice ??= new VoiceOptions();
+        Voice.Provider = string.Equals(Voice.Provider, "custom", StringComparison.OrdinalIgnoreCase)
+            ? "custom" : "deepseek";
+        Voice.CustomBaseUrl = (Voice.CustomBaseUrl ?? "").Trim();
+        Voice.CustomModel = string.IsNullOrWhiteSpace(Voice.CustomModel) ? "whisper-1" : Voice.CustomModel.Trim();
+        Voice.CustomApiKeyProtected ??= "";
+        Voice.TargetLanguage = Languages.NormalizeTarget(Voice.TargetLanguage);
+        if (string.IsNullOrWhiteSpace(Voice.TargetLanguage)) Voice.TargetLanguage = Languages.English;
         Ui.Language = Loc.NormalizeLanguage(Ui.Language);
         Api.Provider = TranslationProviders.Normalize(Api.Provider);
         Api.Site = ApiSites.Normalize(Api.Site, Ui.Language);
@@ -86,6 +95,7 @@ public sealed class AppSettings
 
         if (Hotkeys.TranslateVk == 0) Hotkeys.TranslateVk = 0x77; // F8
         if (Hotkeys.InputVk == 0) Hotkeys.InputVk = 0x78;         // F9
+        if (Hotkeys.VoiceVk == 0) Hotkeys.VoiceVk = 0x79;         // F10
         if (Hotkeys.RegionVk == 0) Hotkeys.RegionMods = 0;        // 0 = 未绑定，保持可选
 
         Games ??= new GamesOptions();
@@ -314,6 +324,24 @@ public sealed class OverlayOptions
     public bool ExcludeFromCapture { get; set; } = true;
 }
 
+public sealed class VoiceOptions
+{
+    /// <summary>语音识别接口：deepseek=DeepSeek 官方 ASR（与翻译共用 Key）；custom=自定义 OpenAI 兼容语音接口。</summary>
+    public string Provider { get; set; } = "deepseek";
+
+    /// <summary>语音翻译的目标语言（默认英文；中文/英文/韩文/日文/俄文可选）。</summary>
+    public string TargetLanguage { get; set; } = Languages.English;
+
+    /// <summary>自定义语音接口根地址，如 https://api.openai.com/v1（请求时拼 /audio/transcriptions）。</summary>
+    public string CustomBaseUrl { get; set; } = "";
+
+    /// <summary>自定义语音模型名，如 whisper-1。</summary>
+    public string CustomModel { get; set; } = "whisper-1";
+
+    /// <summary>自定义语音接口 Key，DPAPI 加密后的 Base64；明文永不落盘。</summary>
+    public string CustomApiKeyProtected { get; set; } = "";
+}
+
 public sealed class HotkeyOptions
 {
     public uint TranslateVk { get; set; } = 0x77; // F8
@@ -324,6 +352,10 @@ public sealed class HotkeyOptions
     /// <summary>重新设置识别区域的热键；0 表示未绑定（默认）。</summary>
     public uint RegionVk { get; set; }
     public uint RegionMods { get; set; }
+
+    /// <summary>语音翻译热键：按住说话、松手停止识别翻译（默认 F10）。</summary>
+    public uint VoiceVk { get; set; } = 0x79; // F10
+    public uint VoiceMods { get; set; }
 
     [JsonIgnore]
     public string TranslateText => KeyName.Format(TranslateMods, TranslateVk);
@@ -336,6 +368,9 @@ public sealed class HotkeyOptions
 
     [JsonIgnore]
     public string RegionText => RegionVk == 0 ? Loc.T("未绑定", "Not bound") : KeyName.Format(RegionMods, RegionVk);
+
+    [JsonIgnore]
+    public string VoiceText => KeyName.Format(VoiceMods, VoiceVk);
 
 }
 
