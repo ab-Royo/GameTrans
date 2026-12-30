@@ -44,6 +44,11 @@ public sealed class AppSettings
     public void Normalize()
     {
         Voice ??= new VoiceOptions();
+        Voice.Provider = string.Equals(Voice.Provider, "custom", StringComparison.OrdinalIgnoreCase)
+            ? "custom" : "deepseek";
+        Voice.CustomBaseUrl = (Voice.CustomBaseUrl ?? "").Trim();
+        Voice.CustomModel = string.IsNullOrWhiteSpace(Voice.CustomModel) ? "whisper-1" : Voice.CustomModel.Trim();
+        Voice.CustomApiKeyProtected ??= "";
         Voice.TargetLanguage = Languages.NormalizeTarget(Voice.TargetLanguage);
         if (string.IsNullOrWhiteSpace(Voice.TargetLanguage)) Voice.TargetLanguage = Languages.English;
         Ui.Language = Loc.NormalizeLanguage(Ui.Language);
@@ -321,8 +326,20 @@ public sealed class OverlayOptions
 
 public sealed class VoiceOptions
 {
+    /// <summary>语音识别接口：deepseek=DeepSeek 官方 ASR（与翻译共用 Key）；custom=自定义 OpenAI 兼容语音接口。</summary>
+    public string Provider { get; set; } = "deepseek";
+
     /// <summary>语音翻译的目标语言（默认英文；中文/英文/韩文/日文/俄文可选）。</summary>
     public string TargetLanguage { get; set; } = Languages.English;
+
+    /// <summary>自定义语音接口根地址，如 https://api.openai.com/v1（请求时拼 /audio/transcriptions）。</summary>
+    public string CustomBaseUrl { get; set; } = "";
+
+    /// <summary>自定义语音模型名，如 whisper-1。</summary>
+    public string CustomModel { get; set; } = "whisper-1";
+
+    /// <summary>自定义语音接口 Key，DPAPI 加密后的 Base64；明文永不落盘。</summary>
+    public string CustomApiKeyProtected { get; set; } = "";
 }
 
 public sealed class HotkeyOptions

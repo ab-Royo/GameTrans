@@ -909,11 +909,13 @@ public sealed class TrayApp : IDisposable
     }
 
 
-    /// <summary>语音翻译按下：开始录音。识别固定走 DeepSeek ASR，需要 DeepSeek Key。</summary>
+    /// <summary>语音翻译按下：开始录音。识别走 DeepSeek ASR 或自定义语音接口。</summary>
     private void VoicePressed()
     {
         if (_voiceBusy || _recorder.IsRecording) return;
-        if (string.IsNullOrWhiteSpace(ApiKey))
+        bool customAsr = string.Equals(_settings.Voice.Provider, "custom",
+            StringComparison.OrdinalIgnoreCase);
+        if (!customAsr && string.IsNullOrWhiteSpace(ApiKey))
         {
             Toast(Loc.T("语音翻译需要 DeepSeek API Key，请在设置中填写",
                 "Voice translation needs a DeepSeek API key; add one in Settings"), true);
@@ -931,7 +933,7 @@ public sealed class TrayApp : IDisposable
             _settings.Hotkeys.VoiceText), false);
     }
 
-    /// <summary>语音翻译松开：停止录音 → DeepSeek 识别 → 当前引擎翻译 → 复制到剪贴板。</summary>
+    /// <summary>语音翻译松开：停止录音 → 语音识别 → 当前引擎翻译 → 复制到剪贴板。</summary>
     private void VoiceReleased()
     {
         if (!_recorder.IsRecording || _voiceBusy) return;
@@ -953,7 +955,10 @@ public sealed class TrayApp : IDisposable
             Toast(Loc.T("正在识别语音…", "Recognizing speech…"), false);
             using var cts = new CancellationTokenSource(
                 TimeSpan.FromSeconds(Math.Clamp(_settings.Api.TimeoutSeconds, 15, 180)));
-            var heard = await _asr.TranscribeAsync(wav, _settings, ApiKey, cts.Token);
+            var heard = string.Equals(_settings.Voice.Provider, "custom", StringComparison.OrdinalIgnoreCase)
+                ? await _asr.TranscribeCustomAsync(wav, _settings,
+                    SettingsStore.ReadVoiceApiKey(_settings), cts.Token)
+                : await _asr.TranscribeAsync(wav, _settings, ApiKey, cts.Token);
             if (!heard.Ok)
             {
                 Toast(heard.Error ?? Loc.T("语音识别失败", "Voice recognition failed"), true);

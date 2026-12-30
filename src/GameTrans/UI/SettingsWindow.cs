@@ -21,6 +21,7 @@ public sealed class SettingsWindow : Window
     // 所有可复用状态都由 BuildBody 重建，切换界面语言时整页重建，避免控件被重复挂载。
     private PasswordBox? _keyBox;
     private string _keyPassword = "";
+    private string _voiceKeyPassword = "";
     private OverlayContent? _preview;
     private TextBlock? _testLabel;
     private TextBlock? _regionLabel;
@@ -86,6 +87,7 @@ public sealed class SettingsWindow : Window
         _onRestartElevated = onRestartElevated;
         _languageAtOpen = _s.Ui.Language;
         _keyPassword = SettingsStore.ReadApiKey(_s);
+        _voiceKeyPassword = SettingsStore.ReadVoiceApiKey(_s);
         foreach (var profile in _s.Api.CustomApis)
             _customKeys[profile.Id] = SettingsStore.ReadCustomApiKey(profile);
         _editingCustomId = _s.Api.CurrentCustomApi?.Id;
@@ -1456,6 +1458,34 @@ public sealed class SettingsWindow : Window
 
     // ---------------- 热键 / 区域 ----------------
 
+    private TextBox VoiceTextBox(string value, Action<string> onChange)
+    {
+        var box = Theme.T("", 340);
+        box.Text = value;
+        box.TextChanged += (_, _) => onChange(box.Text);
+        return box;
+    }
+
+    private PasswordBox VoiceKeyBox()
+    {
+        var box = new PasswordBox
+        {
+            Password = _voiceKeyPassword,
+            Width = 340,
+            FontFamily = Theme.Mono,
+            FontSize = 13,
+            PasswordChar = '●',
+            Padding = new Thickness(6, 4, 6, 4),
+            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1B1D23")!),
+            Foreground = Theme.Text,
+            BorderBrush = Theme.Line,
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        box.PasswordChanged += (_, _) => _voiceKeyPassword = box.Password;
+        return box;
+    }
+
     private UIElement BuildHotkeyCard()
     {
         _hotkeyTranslateBtn = Theme.Btn(_s.Hotkeys.TranslateText, StartCaptureTranslate, false, 150);
@@ -1517,6 +1547,19 @@ public sealed class SettingsWindow : Window
                     code => _s.Voice.TargetLanguage = code, 150),
                     Theme.L(Loc.T("说话后翻译成这种语言并复制", "Speech is translated into this language and copied"),
                         12, Theme.Sub)), LabelW),
+            Theme.Field(Loc.T("语音识别接口", "Voice recognition API"),
+                Theme.Row(10, MappedDrop(
+                    new[] { "deepseek", "custom" },
+                    new[] { Loc.T("DeepSeek（与翻译共用 Key）", "DeepSeek (shares translation key)"),
+                            Loc.T("自定义接口（OpenAI 兼容）", "Custom API (OpenAI compatible)") },
+                    _s.Voice.Provider, v => _s.Voice.Provider = v, 260),
+                    Theme.L(Loc.T("自定义可接 Whisper 等语音服务", "Custom fits Whisper-style services"),
+                        12, Theme.Sub)), LabelW),
+            Theme.Field(Loc.T("自定义语音地址", "Custom voice URL"), VoiceTextBox(
+                _s.Voice.CustomBaseUrl, v => _s.Voice.CustomBaseUrl = v), LabelW),
+            Theme.Field(Loc.T("自定义语音模型", "Custom voice model"), VoiceTextBox(
+                _s.Voice.CustomModel, v => _s.Voice.CustomModel = v), LabelW),
+            Theme.Field(Loc.T("自定义语音 Key", "Custom voice key"), VoiceKeyBox(), LabelW),
             regionHotkeyHint,
             hint,
             new Border { Height = 10 },
@@ -1770,6 +1813,7 @@ public sealed class SettingsWindow : Window
 
         if (string.IsNullOrWhiteSpace(_s.Prompt.TargetLanguage)) _s.Prompt.TargetLanguage = Languages.Chinese;
         SettingsStore.SaveApiKey(_s, _keyPassword);
+        SettingsStore.SaveVoiceApiKey(_s, _voiceKeyPassword);
         foreach (var profile in _s.Api.CustomApis)
             SettingsStore.SaveCustomApiKey(profile,
                 _customKeys.TryGetValue(profile.Id, out var plain) ? plain : "");

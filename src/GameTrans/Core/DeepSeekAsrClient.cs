@@ -6,8 +6,9 @@ using System.Text.Json;
 namespace GameTrans.Core;
 
 /// <summary>
-/// DeepSeek 语音识别（ASR）：POST {base}/v1/tools/asr，multipart 上传整段 WAV，
-/// 返回完整转写文本（不支持流式）。与翻译共用同一个 DeepSeek API Key；
+/// 语音识别（ASR）：multipart 上传整段 WAV，返回完整转写文本（不支持流式）。
+/// 默认走 DeepSeek 官方接口（POST {base}/v1/tools/asr，与翻译共用同一个 Key）；
+/// 也可走自定义 OpenAI 兼容接口（POST {base}/audio/transcriptions，如 Whisper）。
 /// 录音只在内存中组装、直接上传，不落盘。
 /// </summary>
 public sealed class DeepSeekAsrClient
@@ -42,6 +43,13 @@ public sealed class DeepSeekAsrClient
         if (baseUrl.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
             baseUrl = baseUrl[..^3];
 
+        return await SendAsync(baseUrl + "/v1/tools/asr", wav, apiKey, null, s, ct)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<TranslationResult> SendAsync(string url, byte[] wav, string apiKey,
+        string? model, AppSettings s, CancellationToken ct)
+    {
         var clock = Stopwatch.StartNew();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(s.Api.TimeoutSeconds, 10, 120)));
@@ -52,12 +60,15 @@ public sealed class DeepSeekAsrClient
             var audio = new ByteArrayContent(wav);
             audio.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
             form.Add(audio, "file", "voice.wav");
+            if (!string.IsNullOrWhiteSpace(model))
+                form.Add(new StringContent(model), "model");
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/v1/tools/asr")
+            using var request = new HttpRequestMessage(HttpMethod.Post, url)
             {
                 Content = form,
             };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+            if (!string.IsNullOrWhiteSpace(apiKey))
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
 
             using var response = await Http.SendAsync(request, timeout.Token).ConfigureAwait(false);
             var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
@@ -94,6 +105,29 @@ public sealed class DeepSeekAsrClient
                 Loc.F("语音识别出错：{0}", "Voice recognition error: {0}", ex.Message),
                 clock.ElapsedMilliseconds);
         }
+    }
+
+    /// <summary>自定义 OpenAI 兼容语音接口：POST {base}/audio/transcriptions，带 model 字段。</summary>
+    public async Task<TranslationResult> TranscribeCustomAsync(byte[] wav, AppSettings s, string apiKey,
+        CancellationToken ct)
+    {
+        if (wav is null || wav.Length <= 44)
+            return TranslationResult.Fail(Loc.T("没有录到声音", "No audio was recorded"));
+        var baseUrl = (s.Voice.CustomBaseUrl ?? "").Trim().TrimEnd('/');
+        if (baseUrl.Length == 0)
+            return TranslationResult.Fail(Loc.T(
+                "自定义语音接口未填写地址，请在设置中填写",
+                "The custom voice API URL is empty; add one in Settings"));
+        if (!CustomApiProfile.IsSecureUrl(baseUrl))
+            return TranslationResult.Fail(Loc.T(
+                "自定义语音接口地址不是 HTTPS，为防止 API Key 明文外泄已取消语音识别",
+                "The custom voice API URL does not use HTTPS; voice recognition was cancelled to protect the API key"));
+        // 地址可填根域名或带 /v1，统一拼到 /v1/audio/transcriptions。
+        var url = baseUrl.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)
+            ? baseUrl + "/audio/transcriptions"
+            : baseUrl + "/v1/audio/transcriptions";
+        var model = string.IsNullOrWhiteSpace(s.Voice.CustomModel) ? "whisper-1" : s.Voice.CustomModel.Trim();
+        return await SendAsync(url, wav, apiKey, model, s, ct).ConfigureAwait(false);
     }
 
     private static string Trim(string text, int max) =>
