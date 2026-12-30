@@ -13,7 +13,10 @@ namespace GameTrans;
 public sealed class TrayApp : IDisposable
 {
     private readonly DeepSeekClient _client = new();
+    private readonly DeepSeekAsrClient _asr = new();
+    private readonly VoiceRecorder _recorder = new();
     private readonly HotkeyManager _hotkeys = new();
+    private bool _voiceBusy;
     private NotifyIcon? _tray;
     private OverlayWindow? _overlay;
     private InputWindow? _inputWindow;
@@ -72,6 +75,8 @@ public sealed class TrayApp : IDisposable
         _hotkeys.TranslatePressed += () => TranslateHotkey();
         _hotkeys.InputPressed += () => InputHotkey();
         _hotkeys.RegionPressed += () => RegionHotkey();
+        _hotkeys.VoicePressed += VoicePressed;
+        _hotkeys.VoiceReleased += VoiceReleased;
 
         // 先把启动页显示出来（用户双击后立刻有反馈）；托盘图标与热键注册放到 UI 空闲时再做，
         // 避免启动页出现前就把 UI 线程占住。托盘菜单另等 GDI+ 字体预热完成后再构建。
@@ -228,6 +233,12 @@ public sealed class TrayApp : IDisposable
         menu.Items.Add(new ToolStripMenuItem(Loc.F("输入翻译 ({0})", "Input translation ({0})", _settings.Hotkeys.InputText),
             null, (_, _) => InputHotkey()));
         menu.Items.Add(new ToolStripMenuItem(
+            Loc.F("语音翻译：按住 {0} 说话，松手翻译并复制", "Voice translation: hold {0} to speak, release to translate and copy",
+                _settings.Hotkeys.VoiceText),
+            null, (_, _) => Toast(Loc.F("按住 {0} 说话，松手后自动翻译并复制到剪贴板",
+                "Hold {0} and speak; release to translate and copy to the clipboard",
+                _settings.Hotkeys.VoiceText), false)));
+        menu.Items.Add(new ToolStripMenuItem(
             Loc.F("切换翻译引擎：{0}", "Switch engine: {0}",
                 TranslationProviders.Display(_settings)),
             null, (_, _) => SwitchNextProvider()));
@@ -326,7 +337,8 @@ public sealed class TrayApp : IDisposable
     {
         var result = _hotkeys.Register(_settings.Hotkeys.TranslateMods, _settings.Hotkeys.TranslateVk,
             _settings.Hotkeys.InputMods, _settings.Hotkeys.InputVk,
-            _settings.Hotkeys.RegionMods, _settings.Hotkeys.RegionVk);
+            _settings.Hotkeys.RegionMods, _settings.Hotkeys.RegionVk,
+            _settings.Hotkeys.VoiceMods, _settings.Hotkeys.VoiceVk);
 
         if (result.HasError)
         {
@@ -896,6 +908,97 @@ public sealed class TrayApp : IDisposable
         if (_trayMenuReady) _tray.ContextMenuStrip = BuildMenu();
     }
 
+
+    /// <summary>语音翻译按下：开始录音。识别固定走 DeepSeek ASR，需要 DeepSeek Key。</summary>
+    private void VoicePressed()
+    {
+        if (_voiceBusy || _recorder.IsRecording) return;
+        if (string.IsNullOrWhiteSpace(ApiKey))
+        {
+            Toast(Loc.T("语音翻译需要 DeepSeek API Key，请在设置中填写",
+                "Voice translation needs a DeepSeek API key; add one in Settings"), true);
+            OpenSettings();
+            return;
+        }
+
+        if (!_recorder.Start())
+        {
+            Toast(Loc.T("无法打开麦克风，请检查麦克风权限与设备",
+                "Could not open the microphone; check microphone permission and device"), true);
+            return;
+        }
+        Toast(Loc.F("正在录音…松开 {0} 结束", "Recording… release {0} to finish",
+            _settings.Hotkeys.VoiceText), false);
+    }
+
+    /// <summary>语音翻译松开：停止录音 → DeepSeek 识别 → 当前引擎翻译 → 复制到剪贴板。</summary>
+    private void VoiceReleased()
+    {
+        if (!_recorder.IsRecording || _voiceBusy) return;
+        var wav = _recorder.Stop();
+        // 太短（误触）直接忽略：WAV 头 44 字节，0.3 秒约 9600 字节 PCM。
+        if (wav.Length < 44 + 9600)
+        {
+            Toast(Loc.T("说话时间太短，已取消", "Too short; cancelled"), false);
+            return;
+        }
+        _ = VoiceTranslateAsync(wav);
+    }
+
+    private async Task VoiceTranslateAsync(byte[] wav)
+    {
+        _voiceBusy = true;
+        try
+        {
+            Toast(Loc.T("正在识别语音…", "Recognizing speech…"), false);
+            using var cts = new CancellationTokenSource(
+                TimeSpan.FromSeconds(Math.Clamp(_settings.Api.TimeoutSeconds, 15, 180)));
+            var heard = await _asr.TranscribeAsync(wav, _settings, ApiKey, cts.Token);
+            if (!heard.Ok)
+            {
+                Toast(heard.Error ?? Loc.T("语音识别失败", "Voice recognition failed"), true);
+                return;
+            }
+
+            Log.Info($"语音识别完成 {heard.ElapsedMs} ms，{heard.Text.Length} 字");
+            Toast(Loc.F("已识别：{0}，正在翻译…", "Heard: {0}; translating…", heard.Text), false);
+
+            // 语音目标语言独立于 F9：克隆一份设置只改输入翻译方向，不动用户原配置。
+            var voiceSettings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(
+                System.Text.Json.JsonSerializer.Serialize(_settings, AppSettings.JsonOpts),
+                AppSettings.JsonOpts) ?? _settings;
+            voiceSettings.Prompt.InputSourceLanguage = Languages.Auto;
+            voiceSettings.Prompt.InputTargetLanguage = _settings.Voice.TargetLanguage;
+            var translated = await _client.TranslateTextAsync(heard.Text, voiceSettings, ApiKey, cts.Token);
+            if (!translated.Ok || string.IsNullOrWhiteSpace(translated.Text))
+            {
+                Toast(translated.Error ?? Loc.T("翻译失败", "Translation failed"), true);
+                return;
+            }
+
+            var text = translated.Text.Trim();
+            if (ClipboardService.TrySetText(text, budgetMs: 800))
+                Toast(Loc.F("已复制译文：{0}", "Translation copied: {0}", text), false);
+            else
+                Toast(Loc.F("译文：{0}（剪贴板被占用，复制失败）",
+                    "Translation: {0} (clipboard busy; copy failed)", text), true);
+        }
+        catch (OperationCanceledException)
+        {
+            Toast(Loc.T("语音翻译超时，请检查网络后重试",
+                "Voice translation timed out; check the network and retry"), true);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("语音翻译异常: " + ex);
+            Toast(Loc.F("语音翻译出错：{0}", "Voice translation error: {0}", ex.Message), true);
+        }
+        finally
+        {
+            _voiceBusy = false;
+        }
+    }
+
     /// <summary>设置页请求以管理员身份重启：成功拉起新进程后退出当前实例。</summary>
     private void RestartAsAdmin()
     {
@@ -926,6 +1029,7 @@ public sealed class TrayApp : IDisposable
             _networkCts?.Cancel();
             _networkCts?.Dispose();
             _hotkeys.Dispose();
+            _recorder.Dispose();
             _inputWindow?.Close();
             _overlay?.Close();
             if (_tray != null)

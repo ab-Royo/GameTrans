@@ -27,6 +27,7 @@ public sealed class SettingsWindow : Window
     private Button? _hotkeyTranslateBtn;
     private Button? _hotkeyInputBtn;
     private Button? _hotkeyRegionBtn;
+    private Button? _hotkeyVoiceBtn;
     private DropDown? _providerDrop;
     private TextBlock? _providerHint;
     private TextBlock? _customTestLabel;
@@ -70,7 +71,7 @@ public sealed class SettingsWindow : Window
     private int _testSeqCustom;
     internal bool SuppressToastsForTest { get; set; }
 
-    private int _capturingHotkey; // 0=无 1=翻译 2=输入 3=重新选区
+    private int _capturingHotkey; // 0=无 1=翻译 2=输入 3=重新选区 4=语音翻译
 
     /// <summary>英文标签更长，标签列适当加宽。</summary>
     private static double LabelW => Loc.IsEnglish ? 122 : 88;
@@ -1460,6 +1461,7 @@ public sealed class SettingsWindow : Window
         _hotkeyTranslateBtn = Theme.Btn(_s.Hotkeys.TranslateText, StartCaptureTranslate, false, 150);
         _hotkeyInputBtn = Theme.Btn(_s.Hotkeys.InputText, StartCaptureInput, false, 150);
         _hotkeyRegionBtn = Theme.Btn(_s.Hotkeys.RegionText, StartCaptureRegion, false, 150);
+        _hotkeyVoiceBtn = Theme.Btn(_s.Hotkeys.VoiceText, StartCaptureVoice, false, 150);
 
         var hint = Theme.L(Loc.T(
             "点击后按下目标按键组合（可含 Ctrl / Alt / Shift 修饰键）；也支持鼠标滚轮按下、鼠标侧键1、鼠标侧键2；按 Esc 取消录制。",
@@ -1506,6 +1508,15 @@ public sealed class SettingsWindow : Window
                     12, Theme.Sub)), LabelW),
             Theme.Field(Loc.T("重新选区热键", "Select-region hotkey"), Theme.Row(10, _hotkeyRegionBtn, clearRegion),
                 LabelW),
+            Theme.Field(Loc.T("语音翻译热键", "Voice hotkey"), Theme.Row(10, _hotkeyVoiceBtn,
+                Theme.L(Loc.T("按住说话，松手识别翻译并复制到剪贴板（需 DeepSeek Key）",
+                    "Hold to speak; release to recognize, translate and copy (DeepSeek key required)"),
+                    12, Theme.Sub)), LabelW),
+            Theme.Field(Loc.T("语音目标语言", "Voice target language"),
+                Theme.Row(10, LanguageDrop(_s.Voice.TargetLanguage, false,
+                    code => _s.Voice.TargetLanguage = code, 150),
+                    Theme.L(Loc.T("说话后翻译成这种语言并复制", "Speech is translated into this language and copied"),
+                        12, Theme.Sub)), LabelW),
             regionHotkeyHint,
             hint,
             new Border { Height = 10 },
@@ -1559,6 +1570,13 @@ public sealed class SettingsWindow : Window
     {
         _capturingHotkey = 3;
         if (_hotkeyRegionBtn != null) _hotkeyRegionBtn.Content = Loc.T("按下按键…", "Press a key…");
+        Focus();
+    }
+
+    private void StartCaptureVoice()
+    {
+        _capturingHotkey = 4;
+        if (_hotkeyVoiceBtn != null) _hotkeyVoiceBtn.Content = Loc.T("按下按键…", "Press a key…");
         Focus();
     }
 
@@ -1642,6 +1660,12 @@ public sealed class SettingsWindow : Window
             _s.Hotkeys.RegionMods = mods;
             if (_hotkeyRegionBtn != null) _hotkeyRegionBtn.Content = KeyName.Format(mods, vk);
         }
+        else if (_capturingHotkey == 4)
+        {
+            _s.Hotkeys.VoiceVk = vk;
+            _s.Hotkeys.VoiceMods = mods;
+            if (_hotkeyVoiceBtn != null) _hotkeyVoiceBtn.Content = KeyName.Format(mods, vk);
+        }
         _capturingHotkey = 0;
     }
 
@@ -1651,6 +1675,7 @@ public sealed class SettingsWindow : Window
         if (_hotkeyTranslateBtn != null) _hotkeyTranslateBtn.Content = _s.Hotkeys.TranslateText;
         if (_hotkeyInputBtn != null) _hotkeyInputBtn.Content = _s.Hotkeys.InputText;
         if (_hotkeyRegionBtn != null) _hotkeyRegionBtn.Content = _s.Hotkeys.RegionText;
+        if (_hotkeyVoiceBtn != null) _hotkeyVoiceBtn.Content = _s.Hotkeys.VoiceText;
     }
 
     private UIElement BuildAboutCard()
