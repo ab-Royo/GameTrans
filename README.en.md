@@ -46,7 +46,7 @@ Press `F8` to capture a chosen screen region, let DeepSeek's vision model read a
 - **Screen translation `F8`**: drag to select text on a frozen full-screen screenshot, with multi-monitor and mixed-DPI support; each target game keeps its own region. Press again to hide the overlay.
 - **Input translation `F9`**: opens a box anchored to the region's top-left corner, translates in its own direction and copies the result to the clipboard; optionally types it into the game.
 - **Four translation engines**: DeepSeek AI (default) (recommended, reads the screenshot, API key required) / Google Translate (free) (lower quality, needs proxy) / Microsoft Translator (free) (lower quality, no key, Windows OCR first; OCR language pack required) — plus Custom AI (any OpenAI-compatible API, several can be saved). Pick one under Settings → Model API or on the startup page, or switch from the tray menu, with a toast showing the current engine; each engine keeps its own settings.
-- **Custom AI APIs**: The Custom AI section under Settings → Model API appears only when the engine is set to Custom AI. It saves multiple OpenAI-compatible endpoints (name / Base URL / API key / model; add, edit, delete, select to use; keys are DPAPI-encrypted). F8 screen translation needs a vision model that accepts images, and a clear message is shown when the model cannot; local APIs such as Ollama may skip the key. Remote APIs (including DeepSeek custom gateways) must use an `https://` URL (loopback such as `http://localhost` excepted) and are validated on save, test and actual calls so the API key never travels in plain text. Network diagnostics and the startup-page network status probe the current engine through the system proxy with HTTP.
+- **Custom AI APIs**: The Custom AI section under Settings → Model API appears only when the engine is set to Custom AI, and the DeepSeek section (API key, target API, model, etc.) is hidden; selecting Google / Microsoft free translation hides both the DeepSeek and Custom AI sections. It saves multiple OpenAI-compatible endpoints (name / Base URL / API key / model; add, edit, delete, select to use; keys are DPAPI-encrypted), and each API has its own Advanced settings (max_tokens, temperature, timeout, image detail, thinking — thinking only takes effect on models that support `reasoning_effort`). F8 screen translation needs a vision model that accepts images, and a clear message is shown when the model cannot; local APIs such as Ollama may skip the key. Remote APIs (including DeepSeek custom gateways) must use an `https://` URL (loopback such as `http://localhost` excepted) and are validated on save, test and actual calls so the API key never travels in plain text. Network diagnostics and the startup-page network status probe the current engine through the system proxy with HTTP.
 - **Language presets (F9 only)**: Natural (default) / Pro player / Aggressive. Pick one in Settings or on the startup page; the F9 window shows the current style and lets you cycle with the `Num4` and `Num6` keys on the numeric keypad. F8 screen translation never reads this preset and keeps its original tone rules. Google / Microsoft free modes do not support language styles, glossaries or custom prompts, and those options are disabled when a free engine is selected.
 - **Overlay styling**: background, font, colors, border, corner radius and alignment are adjustable; extends downward by default, or sits on any of four sides and flips when space runs out.
 - **Languages & game profiles**: source language can be auto-detected, with Chinese / English / Korean / Japanese / Russian supported; each target game saves its own region and glossary, and switching games switches the whole profile.
@@ -59,7 +59,7 @@ Press `F8` to capture a chosen screen region, let DeepSeek's vision model read a
 
 **Requirements**: Windows 10 2004 or later (x64) and a valid DeepSeek API key. The release is a self-contained single file, so no .NET runtime installation is needed and administrator rights are not required by default. Use **borderless windowed** or windowed mode for games; exclusive fullscreen may produce black screenshots or hide the overlay.
 
-1. Download the latest single-file build from [Releases](https://github.com/ab-Royo/GameTrans/releases), for example `GameTrans_v2.2.0.exe`, and launch it.
+1. Download the latest single-file build from [Releases](https://github.com/ab-Royo/GameTrans/releases), for example `GameTrans_v2.2.4.exe`, and launch it.
 2. On the startup page, click **Settings** to configure the app: under **Interface**, pick the language; under **Model API**, confirm the target API (it follows the UI language by default), enter your DeepSeek API key, click **Test connection**, then save; under **Translation**, choose the source and target languages and the target game (default **General**). To keep a separate capture region and glossary for a particular game, click **Edit…** next to Target game, add the game, then click **Save** in Settings.
 3. Click **Select region** on the startup page, drag over the in-game chat or subtitle area, and press `Enter` to confirm. The capture region belongs to the **current target game**; after switching games, select a region once for each game. You can also bind the optional **Select-region hotkey** under Settings → **Hotkeys & capture region** (unbound by default).
 4. Back in the game: press `F8` to translate the current screen and press it again to hide; press `F9`, type your text, and press `Enter` to copy the translation to the clipboard, then paste it into the game. If **Simulated input** is enabled in Settings, the translation is typed straight into the in-game chat box instead (open the chat input first; if the game runs elevated, restart GameTrans as administrator).
@@ -126,7 +126,7 @@ Shown above: Startup, in-game translation (a real overlay sample and the F9 inpu
 
 ## Configuration
 
-The default config directory is `%APPDATA%\GameTrans\`: `settings.json` stores all settings, and `GameTrans.log` is the runtime log (rotated above 2 MB). Place `portable.txt` next to the executable, or set the `GAMETRANS_DATA` environment variable, to use a portable / custom config directory.
+The default config directory is `%APPDATA%\GameTrans\`: `settings.json` stores all settings. Each launch creates a new `GameTrans_yyyyMMdd_HHmmss_fff.log` runtime log; only the 3 most recent logs are kept and older ones are deleted automatically. Logs include OS and basic hardware information, a startup settings snapshot (including glossaries and custom prompts, with API keys hidden), hotkey presses, and the original text and translation for F8 / F9 to help with troubleshooting. Place `portable.txt` next to the executable, or set the `GAMETRANS_DATA` environment variable, to use a portable / custom config directory.
 
 <details>
 <summary>Settings field reference</summary>
@@ -135,7 +135,7 @@ The default config directory is `%APPDATA%\GameTrans\`: `settings.json` stores a
 |---|---|---|
 | `ui` | `language` | UI language: `zh` / `en`, default `zh` |
 | `api` | `provider` | Engine: `deepseek` DeepSeek AI (default) / `google` Google (free) / `microsoft` Microsoft (free) / `custom` Custom AI; missing or invalid values fall back to `deepseek` |
-| | `customApis` · `customApiId` | Saved custom AI APIs (`id` / `name` / `baseUrl` / `model` / `apiKeyProtected`, key DPAPI-encrypted) and the selected API's `id` |
+| | `customApis` · `customApiId` | Saved custom AI APIs (`id` / `name` / `baseUrl` / `model` / `apiKeyProtected` / `maxTokens` / `temperature` / `timeoutSeconds` / `screenshotDetail` / `enableThinking`, key DPAPI-encrypted) and the selected API's `id` |
 | | `site` | Target API: `cn` China / `intl` International; missing or invalid values follow the UI language |
 | | `baseUrl` · `model` | Endpoint defaults to `https://api.deepseek.com` (custom gateways allowed); model defaults to `deepseek-flash` |
 | | `apiKeyProtected` | DPAPI-encrypted API key, written by the app; never store plain text here |
@@ -177,10 +177,10 @@ dotnet build GameTrans.sln -c Release
 powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 ```
 
-The output lands in `dist/` as a file such as `GameTrans_v2.2.0.exe` (version taken from the project file), ready to distribute or upload to a GitHub Release. To run the self-test separately:
+The output lands in `dist/` as a file such as `GameTrans_v2.2.4.exe` (version taken from the project file), ready to distribute or upload to a GitHub Release. To run the self-test separately:
 
 ```powershell
-dist\GameTrans_v2.2.0.exe --selftest .\out
+dist\GameTrans_v2.2.4.exe --selftest .\out
 ```
 
 ## Command-line options
@@ -228,7 +228,7 @@ Another app—the game, recording / overlay tools or mouse drivers—usually own
 
 **The F9 box will not close, or the clipboard is busy?**
 
-The box actively takes foreground focus, and `Esc` / `Enter` work anywhere in the window. After a successful translation it always auto-closes (3 seconds on success, 5 seconds if the clipboard was busy). When the clipboard is busy the status bar says so, and `Enter` retries copying and closes immediately. If it still misbehaves, exit from the tray, reopen GameTrans, and attach `%APPDATA%\GameTrans\GameTrans.log` to your report.
+The box actively takes foreground focus, and `Esc` / `Enter` work anywhere in the window. After a successful translation it always auto-closes (3 seconds on success, 5 seconds if the clipboard was busy). When the clipboard is busy the status bar says so, and `Enter` retries copying and closes immediately. If it still misbehaves, exit from the tray, reopen GameTrans, and attach the newest `GameTrans_*.log` under `%APPDATA%\GameTrans\` to your report.
 
 **The capture region / glossary changed after switching the target game?**
 
@@ -249,6 +249,7 @@ GameTrans tries multiple update sources in order, so most networks still obtain 
 
 - The API key is stored encrypted with Windows DPAPI and can only be decrypted by the current user.
 - Screenshots are encoded as PNG in memory and sent only to the configured model endpoint; they are never written to disk.
+- Runtime logs are stored only in the local config directory and include OS / hardware information, a settings snapshot (API keys hidden), hotkey events and the original text and translation for F8 / F9. Review a log before sharing it in case it contains chat content you do not want to disclose.
 - There is no telemetry, analytics, data reporting, account, cloud sync or advertising. Only manual update checks, or automatic checks when enabled (off by default), request the public version number; those requests carry no API key, configuration, screenshots or local data, and the result is shown only on the startup page and never written to disk. Update checks and network diagnostics are the only background network requests.
 
 ## Community

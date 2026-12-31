@@ -118,6 +118,22 @@ internal static class SelfTest
             if (s.Api.ScreenshotDetail != "auto") throw new Exception("非法截图细节未回退 auto");
             s.Api.ScreenshotDetail = "auto";
 
+            s.Api.CustomApis.Add(new CustomApiProfile
+            {
+                Name = "夹紧测试",
+                BaseUrl = "https://example.com/v1",
+                Model = "vision-test",
+                MaxTokens = 999999,
+                Temperature = 9,
+                TimeoutSeconds = 1,
+                ScreenshotDetail = "invalid",
+            });
+            s.Normalize();
+            var clamped = s.Api.CustomApis[0];
+            if (clamped.MaxTokens != 8192 || Math.Abs(clamped.Temperature - 2.0) > 1e-9 ||
+                clamped.TimeoutSeconds != 5 || clamped.ScreenshotDetail != "auto")
+                throw new Exception("自定义 AI 高级参数未夹紧 / 回退默认");
+
             // 关闭「从截图 / 录制中排除」后必须原样往返（关闭状态不能被默认值覆盖回去）
             s.Overlay.ExcludeFromCapture = false;
             var capJson = JsonSerializer.Serialize(s, AppSettings.JsonOpts);
@@ -1158,8 +1174,23 @@ internal static class SelfTest
                     b is SolidColorBrush sb && sb.Color == Theme.DangerColor;
                 Loc.SetLanguage(Loc.Chinese);
                 var s = new AppSettings();
+                s.Api.CustomApis.Add(new CustomApiProfile
+                {
+                    Name = "视觉接口",
+                    BaseUrl = "https://example.com/v1",
+                    Model = "vision-test",
+                    MaxTokens = 1024,
+                    Temperature = 0.5,
+                    TimeoutSeconds = 45,
+                    ScreenshotDetail = "low",
+                    EnableThinking = true,
+                });
                 s.Normalize();
                 var settings = new SettingsWindow(s, _ => { });
+                if (settings.DeepSeekSectionVisibilityForTest != Visibility.Visible)
+                    throw new Exception("DeepSeek 模式下应显示 DeepSeek 设置项");
+                if (!settings.CustomAdvancedPresentForTest)
+                    throw new Exception("自定义 AI 接口区缺少高级参数");
                 if (settings.CustomSectionVisibilityForTest != Visibility.Collapsed)
                     throw new Exception("DeepSeek 模式下自定义 AI 接口区应隐藏");
                 if (!settings.InputStyleEnabledForTest || !settings.GlossaryEnabledForTest ||
@@ -1183,6 +1214,8 @@ internal static class SelfTest
                     throw new Exception("Google 免费模式未禁用语言风格 / 术语表 / 提示词");
                 if (settings.CustomSectionVisibilityForTest != Visibility.Collapsed)
                     throw new Exception("Google 免费模式下自定义 AI 接口区应隐藏");
+                if (settings.DeepSeekSectionVisibilityForTest != Visibility.Collapsed)
+                    throw new Exception("Google 免费模式下 DeepSeek 设置项应隐藏");
                 if (!settings.ProviderDropValueForTest.Contains("效果差", StringComparison.Ordinal) ||
                     !settings.ProviderDropValueForTest.Contains("需外网", StringComparison.Ordinal))
                     throw new Exception("设置页 Google 引擎名称缺少备注: " + settings.ProviderDropValueForTest);
@@ -1205,12 +1238,24 @@ internal static class SelfTest
                     throw new Exception("设置页微软引擎名称缺少备注: " + settings.ProviderDropValueForTest);
 
                 settings.SetProviderForTest(TranslationProviders.Custom);
+                if (settings.DeepSeekSectionVisibilityForTest != Visibility.Collapsed)
+                    throw new Exception("自定义 AI 模式下 DeepSeek 设置项应隐藏");
                 if (settings.CustomSectionVisibilityForTest != Visibility.Visible)
                     throw new Exception("自定义 AI 模式下应显示自定义 AI 接口区");
+                if (settings.CustomAdvancedValueForTest != "1024|0.5|45|low|True")
+                    throw new Exception("自定义 AI 高级参数未按当前接口显示: " + settings.CustomAdvancedValueForTest);
+                if (settings.CustomAdvancedExpandedForTest)
+                    throw new Exception("自定义 AI 高级参数默认应折叠");
+                settings.ToggleCustomAdvancedForTest();
+                if (!settings.CustomAdvancedExpandedForTest)
+                    throw new Exception("自定义 AI 高级参数未能展开");
+                settings.ToggleCustomAdvancedForTest();
                 if (!settings.InputStyleEnabledForTest || !settings.GlossaryEnabledForTest ||
                     !settings.ExtraInstructionEnabledForTest || !settings.CustomPromptEnabledForTest)
                     throw new Exception("切回自定义 AI 后提示词功能未恢复可用");
                 settings.SetProviderForTest(TranslationProviders.DeepSeek);
+                if (settings.DeepSeekSectionVisibilityForTest != Visibility.Visible)
+                    throw new Exception("切回 DeepSeek 后 DeepSeek 设置项未恢复显示");
                 if (!settings.InputStyleEnabledForTest || !settings.GlossaryEnabledForTest)
                     throw new Exception("切回 DeepSeek 后语言风格 / 术语表未恢复可用");
                 if (IsDanger(settings.InputStyleHintBrushForTest) ||
@@ -1596,7 +1641,9 @@ internal static class SelfTest
                 },
             };
             var body = DeepSeekClient.BuildRequestBody(s,
-                new DeepSeekClient.AiTarget(s.Api.BaseUrl, s.Api.Model, "test-key", IsCustom: false),
+                new DeepSeekClient.AiTarget(s.Api.BaseUrl, s.Api.Model, "test-key", IsCustom: false,
+                    s.Api.MaxTokens, s.Api.Temperature, s.Api.TimeoutSeconds, s.Api.ScreenshotDetail,
+                    s.Api.EnableThinking),
                 Prompts.System(s), userContent);
 
             var json = JsonSerializer.Serialize(body, AppSettings.JsonOpts);
@@ -1624,7 +1671,9 @@ internal static class SelfTest
             // 打开思考：只发送 reasoning_effort=high，不携带 thinking。
             s.Api.EnableThinking = true;
             var thinkingBody = DeepSeekClient.BuildRequestBody(s,
-                new DeepSeekClient.AiTarget(s.Api.BaseUrl, s.Api.Model, "test-key", IsCustom: false),
+                new DeepSeekClient.AiTarget(s.Api.BaseUrl, s.Api.Model, "test-key", IsCustom: false,
+                    s.Api.MaxTokens, s.Api.Temperature, s.Api.TimeoutSeconds, s.Api.ScreenshotDetail,
+                    s.Api.EnableThinking),
                 Prompts.System(s), userContent);
             var thinkingJson = JsonSerializer.Serialize(thinkingBody, AppSettings.JsonOpts);
             File.WriteAllText(Path.Combine(outDir, "request.image.thinking.sample.json"), thinkingJson);
@@ -1637,15 +1686,28 @@ internal static class SelfTest
             // 自定义 AI：请求体用接口自己的模型，且不携带 DeepSeek 专有思考字段。
             var customBody = DeepSeekClient.BuildRequestBody(s,
                 new DeepSeekClient.AiTarget("https://example.invalid/v1", "custom-vision-model",
-                    "test-key", IsCustom: true),
+                    "test-key", IsCustom: true, 1024, 0.4, 60, "low", false),
                 Prompts.System(s), userContent);
             using var customNode = JsonDocument.Parse(
                 JsonSerializer.Serialize(customBody, AppSettings.JsonOpts));
             if (customNode.RootElement.GetProperty("model").GetString() != "custom-vision-model")
                 throw new Exception("自定义接口请求体 model 不对");
+            if (customNode.RootElement.GetProperty("max_tokens").GetInt32() != 1024 ||
+                Math.Abs(customNode.RootElement.GetProperty("temperature").GetDouble() - 0.4) > 1e-9)
+                throw new Exception("自定义接口高级参数 max_tokens / temperature 未使用接口自己的配置");
             if (customNode.RootElement.TryGetProperty("thinking", out _) ||
                 customNode.RootElement.TryGetProperty("reasoning_effort", out _))
                 throw new Exception("自定义接口不应发送 DeepSeek 思考字段");
+
+            var customThinkingBody = DeepSeekClient.BuildRequestBody(s,
+                new DeepSeekClient.AiTarget("https://example.invalid/v1", "custom-vision-model",
+                    "test-key", IsCustom: true, 1024, 0.4, 60, "low", true),
+                Prompts.System(s), userContent);
+            using var customThinkingNode = JsonDocument.Parse(
+                JsonSerializer.Serialize(customThinkingBody, AppSettings.JsonOpts));
+            if (customThinkingNode.RootElement.GetProperty("reasoning_effort").GetString() != "high" ||
+                customThinkingNode.RootElement.TryGetProperty("thinking", out _))
+                throw new Exception("自定义接口开启思考时应只发送 reasoning_effort=high");
 
             // 引擎循环：有自定义接口时四档循环，没有时跳过自定义。
             if (TranslationProviders.Next(TranslationProviders.Microsoft, hasCustom: true) !=

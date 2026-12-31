@@ -29,6 +29,13 @@ public sealed class SettingsWindow : Window
     private Button? _hotkeyRegionBtn;
     private DropDown? _providerDrop;
     private TextBlock? _providerHint;
+    private StackPanel? _deepSeekSection;
+    private FoldPanel? _customAdvanced;
+    private TextBox? _customMaxTokensBox;
+    private TextBox? _customTempBox;
+    private TextBox? _customTimeoutBox;
+    private DropDown? _customScreenshotDetailDrop;
+    private CheckBox? _customThinkingCheck;
     private TextBlock? _customTestLabel;
     private ScrollViewer? _scroll;
     private TextBox? _baseUrlBox;
@@ -433,13 +440,17 @@ public sealed class SettingsWindow : Window
         testLabel.Visibility = Visibility.Collapsed;
         apiKeyBlock.Children.Add(testLabel);
 
-        return SettingsCard(Loc.T("模型接口", "Model API"),
-            Setting(Theme.Field(Loc.T("翻译引擎", "Engine"), providerDrop, LabelW), providerHint),
+        var deepSeekSection = SettingsColumn(
             Theme.L(Loc.T("DeepSeek AI", "DeepSeek AI"), 14, Theme.Text, true),
             apiKeyBlock,
             Setting(targetAndBaseRow, siteLinks, siteNote),
             Setting(Theme.Field(Loc.T("模型", "Model"), model, LabelW)),
-            apiAdvanced,
+            apiAdvanced);
+        _deepSeekSection = deepSeekSection;
+
+        return SettingsCard(Loc.T("模型接口", "Model API"),
+            Setting(Theme.Field(Loc.T("翻译引擎", "Engine"), providerDrop, LabelW), providerHint),
+            deepSeekSection,
             customSection);
     }
 
@@ -453,7 +464,11 @@ public sealed class SettingsWindow : Window
 
     private void RefreshProviderDependentUi()
     {
-        bool isCustom = TranslationProviders.IsCustom(_s.Api.Provider);
+        var provider = TranslationProviders.Normalize(_s.Api.Provider);
+        bool isDeepSeek = provider == TranslationProviders.DeepSeek;
+        bool isCustom = provider == TranslationProviders.Custom;
+        if (_deepSeekSection != null)
+            _deepSeekSection.Visibility = isDeepSeek ? Visibility.Visible : Visibility.Collapsed;
         if (_customSection != null)
             _customSection.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
         RefreshPromptAvailability();
@@ -610,6 +625,57 @@ public sealed class SettingsWindow : Window
         hint.TextWrapping = TextWrapping.Wrap;
         _customHint = hint;
 
+        var customMaxTokens = Theme.T("", 100);
+        _customMaxTokensBox = customMaxTokens;
+        customMaxTokens.TextChanged += (_, _) =>
+        {
+            if (_refreshingCustom || EditingCustom == null) return;
+            if (int.TryParse(customMaxTokens.Text, out var v)) EditingCustom.MaxTokens = v;
+        };
+        var customTemp = Theme.T("", 100);
+        _customTempBox = customTemp;
+        customTemp.TextChanged += (_, _) =>
+        {
+            if (_refreshingCustom || EditingCustom == null) return;
+            if (Theme.TryParseDouble(customTemp.Text, out var v)) EditingCustom.Temperature = v;
+        };
+        var customTimeout = Theme.T("", 100);
+        _customTimeoutBox = customTimeout;
+        customTimeout.TextChanged += (_, _) =>
+        {
+            if (_refreshingCustom || EditingCustom == null) return;
+            if (int.TryParse(customTimeout.Text, out var v)) EditingCustom.TimeoutSeconds = v;
+        };
+        var customDetail = new DropDown(new[] { "auto", "high", "original", "low" }, "auto",
+            v =>
+            {
+                if (_refreshingCustom || EditingCustom == null) return;
+                EditingCustom.ScreenshotDetail = v;
+            }, 150);
+        _customScreenshotDetailDrop = customDetail;
+        var customDetailHint = Theme.L(Loc.T(
+            "默认 auto（当前等同 original）；high / original 保留原图像素；low 缩放至 512×512，小字号文本可能损失细节。",
+            "Default auto (currently equivalent to original); high / original keeps the original pixels; low downscales to 512×512 and may lose small text."),
+            12, Theme.Sub);
+        var customThinking = Theme.Chk(Loc.T("打开思考", "Enable thinking"), false, v =>
+        {
+            if (_refreshingCustom || EditingCustom == null) return;
+            EditingCustom.EnableThinking = v;
+        });
+        _customThinkingCheck = customThinking;
+        var customThinkingHint = Theme.L(Loc.T(
+            "仅对支持 reasoning_effort 的模型生效；不支持的接口请保持关闭，否则可能返回参数错误。",
+            "Only models that support reasoning_effort honor this; keep it off for APIs that do not, or they may reject the request."),
+            12, Theme.Sub);
+        var customAdvancedContent = SettingsColumn(
+            Setting(Theme.Field("max_tokens", Theme.Row(10, customMaxTokens,
+                Theme.L("temperature", 12, Theme.Sub), customTemp,
+                Theme.L(Loc.T("超时(秒)", "Timeout (s)"), 12, Theme.Sub), customTimeout), LabelW)),
+            Setting(Theme.Field(Loc.T("截图细节", "Image detail"), customDetail, LabelW), customDetailHint),
+            Setting(customThinking, customThinkingHint));
+        var customAdvanced = new FoldPanel(Loc.T("高级参数", "Advanced"), customAdvancedContent);
+        _customAdvanced = customAdvanced;
+
         var customTestLabel = new TextBlock
         {
             FontSize = 12,
@@ -641,6 +707,7 @@ public sealed class SettingsWindow : Window
             Setting(baseField),
             Setting(keyField),
             Setting(modelField, hint),
+            customAdvanced,
             actionsBlock);
 
         RefreshCustomDrop();
@@ -701,6 +768,36 @@ public sealed class SettingsWindow : Window
                 _customKeyBox.IsEnabled = profile != null;
             }
 
+            if (_customMaxTokensBox != null)
+            {
+                _customMaxTokensBox.Text = (profile?.MaxTokens ?? 2048).ToString();
+                _customMaxTokensBox.IsEnabled = profile != null;
+            }
+
+            if (_customTempBox != null)
+            {
+                _customTempBox.Text = (profile?.Temperature ?? 0.2).ToString("0.##");
+                _customTempBox.IsEnabled = profile != null;
+            }
+
+            if (_customTimeoutBox != null)
+            {
+                _customTimeoutBox.Text = (profile?.TimeoutSeconds ?? 90).ToString();
+                _customTimeoutBox.IsEnabled = profile != null;
+            }
+
+            if (_customScreenshotDetailDrop != null)
+            {
+                _customScreenshotDetailDrop.SetItems(new[] { "auto", "high", "original", "low" },
+                    profile?.ScreenshotDetail ?? "auto");
+                _customScreenshotDetailDrop.IsEnabled = profile != null;
+            }
+
+            if (_customThinkingCheck != null)
+            {
+                _customThinkingCheck.IsChecked = profile?.EnableThinking == true;
+                _customThinkingCheck.IsEnabled = profile != null;
+            }
         }
         finally
         {
@@ -1255,6 +1352,22 @@ public sealed class SettingsWindow : Window
 
     internal Visibility CustomSectionVisibilityForTest =>
         _customSection?.Visibility ?? Visibility.Collapsed;
+
+    internal Visibility DeepSeekSectionVisibilityForTest =>
+        _deepSeekSection?.Visibility ?? Visibility.Collapsed;
+
+    internal bool CustomAdvancedPresentForTest => _customAdvanced != null;
+
+    internal Visibility CustomAdvancedVisibilityForTest =>
+        _customAdvanced?.Visibility ?? Visibility.Collapsed;
+
+    internal bool CustomAdvancedExpandedForTest => _customAdvanced?.IsExpanded == true;
+
+    internal void ToggleCustomAdvancedForTest() => _customAdvanced?.Toggle();
+
+    internal string CustomAdvancedValueForTest => EditingCustom == null
+        ? ""
+        : $"{EditingCustom.MaxTokens}|{EditingCustom.Temperature:0.##}|{EditingCustom.TimeoutSeconds}|{EditingCustom.ScreenshotDetail}|{EditingCustom.EnableThinking}";
 
     internal bool InputStyleEnabledForTest => _inputStyleDrop?.IsEnabled == true;
 

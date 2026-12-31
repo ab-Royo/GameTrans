@@ -160,6 +160,12 @@ public sealed class ApiOptions
             p.BaseUrl = (p.BaseUrl ?? "").Trim();
             p.Model = (p.Model ?? "").Trim();
             p.ApiKeyProtected ??= "";
+            p.MaxTokens = Math.Clamp(p.MaxTokens, 64, 8192);
+            p.Temperature = Math.Clamp(p.Temperature, 0.0, 2.0);
+            p.TimeoutSeconds = Math.Clamp(p.TimeoutSeconds, 5, 300);
+            p.ScreenshotDetail = (p.ScreenshotDetail ?? "").Trim().ToLowerInvariant();
+            if (p.ScreenshotDetail is not ("high" or "low" or "original" or "auto"))
+                p.ScreenshotDetail = "auto";
             cleaned.Add(p);
             if (cleaned.Count >= CustomApiProfile.MaxProfiles) break;
         }
@@ -193,6 +199,21 @@ public sealed class CustomApiProfile
 
     /// <summary>DPAPI 加密后的 Base64；本地接口（如 Ollama）可为空。</summary>
     public string ApiKeyProtected { get; set; } = "";
+
+    /// <summary>该自定义接口的请求体 max_tokens，默认 2048。</summary>
+    public int MaxTokens { get; set; } = 2048;
+
+    /// <summary>该自定义接口的请求体 temperature，默认 0.2。</summary>
+    public double Temperature { get; set; } = 0.2;
+
+    /// <summary>该自定义接口的请求超时（秒），默认 90。</summary>
+    public int TimeoutSeconds { get; set; } = 90;
+
+    /// <summary>该自定义接口的 image_url.detail：auto / high / original / low，默认 auto。</summary>
+    public string ScreenshotDetail { get; set; } = "auto";
+
+    /// <summary>是否对自定义接口发送 reasoning_effort=high（仅支持该参数的模型可开启）。</summary>
+    public bool EnableThinking { get; set; }
 
     /// <summary>是否已填够可调用的字段（名称可空，地址与模型必填）。</summary>
     [JsonIgnore]
@@ -231,6 +252,11 @@ public sealed class CustomApiProfile
         BaseUrl = BaseUrl,
         Model = Model,
         ApiKeyProtected = ApiKeyProtected,
+        MaxTokens = MaxTokens,
+        Temperature = Temperature,
+        TimeoutSeconds = TimeoutSeconds,
+        ScreenshotDetail = ScreenshotDetail,
+        EnableThinking = EnableThinking,
     };
 
 }

@@ -51,8 +51,8 @@ public sealed class DeepSeekClient
             ["url"] = "data:image/png;base64," + b64,
         };
         // 自定义接口对 detail 字段支持不一：auto 时省略，明确选了档位才发送。
-        if (!target.IsCustom || s.Api.ScreenshotDetail != "auto")
-            imageUrl["detail"] = s.Api.ScreenshotDetail;
+        if (!target.IsCustom || target.ScreenshotDetail != "auto")
+            imageUrl["detail"] = target.ScreenshotDetail;
         var content = new object[]
         {
             new Dictionary<string, object?>
@@ -115,7 +115,8 @@ public sealed class DeepSeekClient
     }
 
     /// <summary>一次 AI 请求的实际目标：DeepSeek 用顶层配置，自定义 AI 用当前选中的接口配置。</summary>
-    internal sealed record AiTarget(string BaseUrl, string Model, string ApiKey, bool IsCustom);
+    internal sealed record AiTarget(string BaseUrl, string Model, string ApiKey, bool IsCustom,
+        int MaxTokens, double Temperature, int TimeoutSeconds, string ScreenshotDetail, bool EnableThinking);
 
     /// <summary>
     /// 解析当前引擎的请求目标并做前置校验；校验不过返回 null 并给出中文错误说明。
@@ -144,7 +145,9 @@ public sealed class DeepSeekClient
                 return null;
             }
 
-            return new AiTarget(deepSeekUrl, s.Api.Model, deepSeekApiKey.Trim(), IsCustom: false);
+            return new AiTarget(deepSeekUrl, s.Api.Model, deepSeekApiKey.Trim(), IsCustom: false,
+                s.Api.MaxTokens, s.Api.Temperature, s.Api.TimeoutSeconds, s.Api.ScreenshotDetail,
+                s.Api.EnableThinking);
         }
 
         var profile = s.Api.CurrentCustomApi;
@@ -182,7 +185,9 @@ public sealed class DeepSeekClient
             return null;
         }
 
-        return new AiTarget(profile.BaseUrl, profile.Model, key.Trim(), IsCustom: true);
+        return new AiTarget(profile.BaseUrl, profile.Model, key.Trim(), IsCustom: true,
+            profile.MaxTokens, profile.Temperature, profile.TimeoutSeconds, profile.ScreenshotDetail,
+            profile.EnableThinking);
     }
 
     private async Task<TranslationResult> SendAsync(AppSettings s, AiTarget target, string systemPrompt,
@@ -196,7 +201,7 @@ public sealed class DeepSeekClient
         {
             attempt++;
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(outerCt);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(s.Api.TimeoutSeconds));
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(target.TimeoutSeconds));
 
             try
             {
@@ -246,7 +251,7 @@ public sealed class DeepSeekClient
             catch (OperationCanceledException)
             {
                 last = TranslationResult.Fail(
-                    Loc.F("请求超时（{0}s）", "Request timed out after {0}s", s.Api.TimeoutSeconds),
+                    Loc.F("请求超时（{0}s）", "Request timed out after {0}s", target.TimeoutSeconds),
                     sw.ElapsedMilliseconds);
             }
             catch (HttpRequestException ex)
@@ -297,13 +302,13 @@ public sealed class DeepSeekClient
                     ["content"] = userContent,
                 },
             },
-            ["max_tokens"] = s.Api.MaxTokens,
-            ["temperature"] = s.Api.Temperature,
+            ["max_tokens"] = target.MaxTokens,
+            ["temperature"] = target.Temperature,
             ["stream"] = false,
         };
         if (!target.IsCustom)
         {
-            if (s.Api.EnableThinking)
+            if (target.EnableThinking)
             {
                 body["reasoning_effort"] = "high";
             }
@@ -311,6 +316,11 @@ public sealed class DeepSeekClient
             {
                 body["thinking"] = new Dictionary<string, object?> { ["type"] = "disabled" };
             }
+        }
+        else if (target.EnableThinking)
+        {
+            // 自定义 AI 仅在用户明确开启时发送；不发送 DeepSeek 专用的 thinking 字段。
+            body["reasoning_effort"] = "high";
         }
 
         return body;
