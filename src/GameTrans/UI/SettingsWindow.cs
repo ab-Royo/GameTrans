@@ -128,6 +128,45 @@ public sealed class SettingsWindow : Window
     private static StackPanel Gap(double h) =>
         new() { Height = h, Orientation = Orientation.Vertical };
 
+    // 设置页统一间距：设置项之间 12，设置项与紧随其后的备注 4。
+    private const double SettingGap = 12;
+    private const double NoteGap = 4;
+
+    /// <summary>把若干设置块纵向排开，块与块之间统一留 12。</summary>
+    private static StackPanel SettingsColumn(params UIElement[] items)
+    {
+        var column = new StackPanel { Orientation = Orientation.Vertical };
+        for (int i = 0; i < items.Length; i++)
+        {
+            if (i > 0 && items[i] is FrameworkElement fe)
+                fe.Margin = new Thickness(0, SettingGap, 0, 0);
+            column.Children.Add(items[i]);
+        }
+
+        return column;
+    }
+
+    /// <summary>设置卡片：标题之后放若干设置块，沿用 SettingsColumn 的统一间距。</summary>
+    private static Border SettingsCard(string title, params UIElement[] items) =>
+        Theme.Card(title, SettingsColumn(items));
+
+    /// <summary>一个设置项：主控件 + 紧随其后的备注，备注与主控件统一间隔 4。</summary>
+    private static StackPanel Setting(UIElement main, params UIElement[] notes)
+    {
+        var block = new StackPanel { Orientation = Orientation.Vertical };
+        block.Children.Add(main);
+        foreach (var note in notes)
+        {
+            block.Children.Add(new Border
+            {
+                Margin = new Thickness(0, NoteGap, 0, 0),
+                Child = note,
+            });
+        }
+
+        return block;
+    }
+
     private static AppSettings Clone(AppSettings s) =>
         JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(s, AppSettings.JsonOpts),
             AppSettings.JsonOpts) ?? new AppSettings();
@@ -212,8 +251,8 @@ public sealed class SettingsWindow : Window
         var hint = Theme.L(Loc.T("切换后界面立即生效，无需重启。", "Applies immediately; no restart needed."),
             12, Theme.Sub);
 
-        return Theme.Card(Loc.T("语言", "Language"),
-            Theme.Field(Loc.T("语言", "Language"), Theme.Row(12, dd, hint), LabelW));
+        return SettingsCard(Loc.T("语言", "Language"),
+            Setting(Theme.Field(Loc.T("语言", "Language"), dd, LabelW), hint));
     }
 
     /// <summary>切换界面语言（下拉框与自检共用）：更新配置、按需跟随默认站点，并就地重建页面。</summary>
@@ -307,7 +346,7 @@ public sealed class SettingsWindow : Window
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(LabelW, 0, 0, 10),
+            Margin = new Thickness(LabelW, 0, 0, 0),
         };
         _siteLinks = siteLinks;
         RefreshSiteLinks();
@@ -347,12 +386,12 @@ public sealed class SettingsWindow : Window
             "Default auto (currently equivalent to original); high / original keeps the original pixels; low downscales to 512×512 and may lose small text."),
             12, Theme.Sub);
 
-        var advancedContent = new StackPanel { Orientation = Orientation.Vertical };
-        advancedContent.Children.Add(Theme.Field("max_tokens", Theme.Row(10, maxTokens,
-            Theme.L("temperature", 12, Theme.Sub), temp,
-            Theme.L(Loc.T("超时(秒)", "Timeout (s)"), 12, Theme.Sub), timeout), LabelW));
-        advancedContent.Children.Add(Theme.Field(Loc.T("截图细节", "Image detail"), detail, LabelW));
-        advancedContent.Children.Add(detailHint);
+        var advancedContent = SettingsColumn(
+            Setting(Theme.Field("max_tokens", Theme.Row(10, maxTokens,
+                Theme.L("temperature", 12, Theme.Sub), temp,
+                Theme.L(Loc.T("超时(秒)", "Timeout (s)"), 12, Theme.Sub), timeout), LabelW)),
+            Setting(Theme.Field(Loc.T("截图细节", "Image detail"), detail, LabelW), detailHint),
+            Setting(thinking, thinkingHint));
         var apiAdvanced = new FoldPanel(Loc.T("高级参数", "Advanced"), advancedContent)
         {
             Margin = new Thickness(0, 4, 0, 0),
@@ -388,21 +427,18 @@ public sealed class SettingsWindow : Window
         var customSection = BuildCustomApiSection();
         _customSection = customSection;
 
-        return Theme.Card(Loc.T("模型接口", "Model API"),
-            Theme.Field(Loc.T("翻译引擎", "Engine"), providerDrop, LabelW),
-            providerHint,
-            new Border { Height = 6 },
+        var apiKeyBlock = new StackPanel { Orientation = Orientation.Vertical };
+        apiKeyBlock.Children.Add(Theme.Field("API Key", keyRow, LabelW));
+        testLabel.Margin = new Thickness(0, NoteGap, 0, 0);
+        testLabel.Visibility = Visibility.Collapsed;
+        apiKeyBlock.Children.Add(testLabel);
+
+        return SettingsCard(Loc.T("模型接口", "Model API"),
+            Setting(Theme.Field(Loc.T("翻译引擎", "Engine"), providerDrop, LabelW), providerHint),
             Theme.L(Loc.T("DeepSeek AI", "DeepSeek AI"), 14, Theme.Text, true),
-            new Border { Height = 6 },
-            Theme.Field("API Key", keyRow, LabelW),
-            testLabel,
-            targetAndBaseRow,
-            siteLinks,
-            siteNote,
-            new Border { Height = 6 },
-            Theme.Field(Loc.T("模型", "Model"), model, LabelW),
-            thinking,
-            thinkingHint,
+            apiKeyBlock,
+            Setting(targetAndBaseRow, siteLinks, siteNote),
+            Setting(Theme.Field(Loc.T("模型", "Model"), model, LabelW)),
             apiAdvanced,
             customSection);
     }
@@ -439,11 +475,14 @@ public sealed class SettingsWindow : Window
                 ? Loc.T("术语表（不可用）", "Glossary (N/A)")
                 : Loc.T("术语表", "Glossary");
         if (_glossaryHint != null)
+        {
             _glossaryHint.Text = free
-                ? Loc.T("当前为 Google / 微软免费翻译：术语表不可用；仅 DeepSeek AI / 自定义 AI 支持术语表。",
-                    "Google / Microsoft free translation does not support the glossary; only DeepSeek AI / Custom AI do.")
+                ? Loc.T("不可用（免费翻译不支持此功能，仅DeepSeek AI / 自定义AI 支持）",
+                    "Unavailable (free translation does not support this feature; DeepSeek AI / Custom AI only)")
                 : Loc.T("术语表属于当前目标游戏；切换游戏后显示该游戏自己的词条。",
                     "The glossary belongs to the current target game; switching games shows that game's entries.");
+            _glossaryHint.Foreground = free ? Theme.Danger : Theme.Sub;
+        }
 
         if (_extraBox != null) _extraBox.IsEnabled = !free;
         if (_sysPromptBox != null) _sysPromptBox.IsEnabled = !free;
@@ -456,11 +495,14 @@ public sealed class SettingsWindow : Window
                 ? Loc.T("自定义提示词（不可用）", "Custom prompt (N/A)")
                 : Loc.T("自定义提示词", "Custom prompt");
         if (_promptAdvancedHint != null)
+        {
             _promptAdvancedHint.Text = free
                 ? Loc.T("当前为 Google / 微软免费翻译：附加指令和自定义提示词不可用；仅 DeepSeek AI / 自定义 AI 支持。",
                     "Google / Microsoft free translation does not support extra instructions or custom prompts; only DeepSeek AI / Custom AI do.")
                 : Loc.T("留空时使用内置模板（含分行保持与术语约束）。",
                     "Leave empty to use the built-in template (keeps line breaks and glossary constraints).");
+            _promptAdvancedHint.Foreground = free ? Theme.Danger : Theme.Sub;
+        }
 
         RefreshInputStyleHint();
     }
@@ -491,20 +533,14 @@ public sealed class SettingsWindow : Window
     /// </summary>
     private StackPanel BuildCustomApiSection()
     {
-        var section = new StackPanel { Orientation = Orientation.Vertical };
-        section.Children.Add(new Border
-        {
-            Height = 1, Background = Theme.Line, Margin = new Thickness(0, 10, 0, 10),
-        });
-        section.Children.Add(Theme.L(
-            Loc.T("自定义 AI 接口", "Custom AI APIs"), 14, Theme.Text, true));
+        var divider = new Border { Height = 1, Background = Theme.Line };
+        var heading = Theme.L(
+            Loc.T("自定义 AI 接口", "Custom AI APIs"), 14, Theme.Text, true);
         var intro = Theme.L(Loc.T(
             "任意 OpenAI 兼容接口，可保存多个；与 DeepSeek 配置分开、互不覆盖。F8 画面翻译需支持图片输入的视觉模型。远程接口必须使用 https:// 地址（本地接口如 Ollama 可用 http://localhost），Key 以 DPAPI 加密保存。",
             "Any OpenAI-compatible API; several can be saved, kept separate from the DeepSeek settings. F8 screen translation needs a vision model that accepts images. Remote APIs must use an https:// URL (local APIs such as Ollama may use http://localhost); keys are DPAPI-encrypted."),
             12, Theme.Sub);
         intro.TextWrapping = TextWrapping.Wrap;
-        intro.Margin = new Thickness(0, 4, 0, 8);
-        section.Children.Add(intro);
 
         var customDrop = new DropDown(Array.Empty<string>(), "", label =>
         {
@@ -515,10 +551,8 @@ public sealed class SettingsWindow : Window
         _customDrop = customDrop;
         var addBtn = Theme.Btn(Loc.T("新增", "Add"), AddCustom, false, 72);
         var deleteBtn = Theme.Btn(Loc.T("删除", "Delete"), DeleteCustom, false, 72);
-        section.Children.Add(Theme.Field(Loc.T("已保存接口", "Saved APIs"),
-            Theme.Row(8, customDrop, addBtn, deleteBtn), LabelW));
-
-        section.Children.Add(new Border { Height = 6 });
+        var savedField = Theme.Field(Loc.T("已保存接口", "Saved APIs"),
+            Theme.Row(8, customDrop, addBtn, deleteBtn), LabelW);
 
         var nameBox = Theme.T("", 300);
         _customNameBox = nameBox;
@@ -528,7 +562,7 @@ public sealed class SettingsWindow : Window
             EditingCustom.Name = nameBox.Text;
             RefreshCustomDrop();
         };
-        section.Children.Add(Theme.Field(Loc.T("接口名称", "API name"), nameBox, LabelW));
+        var nameField = Theme.Field(Loc.T("接口名称", "API name"), nameBox, LabelW);
 
         var baseBox = Theme.T("", 420);
         _customBaseBox = baseBox;
@@ -538,7 +572,7 @@ public sealed class SettingsWindow : Window
             EditingCustom.BaseUrl = baseBox.Text;
             RefreshCustomHint();
         };
-        section.Children.Add(Theme.Field(Loc.T("接口地址", "API URL"), baseBox, LabelW));
+        var baseField = Theme.Field(Loc.T("接口地址", "API URL"), baseBox, LabelW);
 
         var keyBox = new PasswordBox
         {
@@ -560,7 +594,7 @@ public sealed class SettingsWindow : Window
             RefreshCustomDrop();
             RefreshCustomHint();
         };
-        section.Children.Add(Theme.Field(Loc.T("接口 Key", "API key"), keyBox, LabelW));
+        var keyField = Theme.Field(Loc.T("接口 Key", "API key"), keyBox, LabelW);
 
         var modelBox = Theme.T("", 300);
         _customModelBox = modelBox;
@@ -570,34 +604,44 @@ public sealed class SettingsWindow : Window
             EditingCustom.Model = modelBox.Text;
             RefreshCustomHint();
         };
-        section.Children.Add(Theme.Field(Loc.T("接口模型", "API model"), modelBox, LabelW));
+        var modelField = Theme.Field(Loc.T("接口模型", "API model"), modelBox, LabelW);
 
         var hint = Theme.L("", 12, Theme.Sub);
         hint.TextWrapping = TextWrapping.Wrap;
         _customHint = hint;
-        section.Children.Add(hint);
-        section.Children.Add(new Border { Height = 6 });
 
         var customTestLabel = new TextBlock
         {
             FontSize = 12,
             Foreground = Theme.Sub,
             TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, NoteGap, 0, 0),
+            Visibility = Visibility.Collapsed,
         };
         _customTestLabel = customTestLabel;
         var customTestBtn = Theme.Btn(Loc.T("测试自定义接口", "Test custom API"),
             () => _ = TestAsync(TranslationProviders.Custom, _customTestLabel), false, 150);
         var saveApiBtn = Theme.Btn(Loc.T("保存接口配置", "Save API settings"),
             () => PersistApiSection(showToast: true), true, 150);
-        section.Children.Add(Theme.Row(8, saveApiBtn, customTestBtn));
-        section.Children.Add(customTestLabel);
         var persistHint = Theme.L(Loc.T(
             "粘贴 Key 后点「保存接口配置」立即存盘（DeepSeek 与自定义接口一起保存）；切换 / 新增 / 删除接口、关窗口时也会自动保存，已保存的接口不会消失。",
             "After pasting a key, click Save API settings to store it immediately (DeepSeek and custom APIs together). Switching, adding or deleting APIs, or closing this window also auto-saves; saved APIs never disappear."),
             12, Theme.Sub);
         persistHint.TextWrapping = TextWrapping.Wrap;
-        persistHint.Margin = new Thickness(0, 4, 0, 0);
-        section.Children.Add(persistHint);
+        var actionsBlock = new StackPanel { Orientation = Orientation.Vertical };
+        actionsBlock.Children.Add(Theme.Row(8, saveApiBtn, customTestBtn));
+        actionsBlock.Children.Add(customTestLabel);
+        actionsBlock.Children.Add(new Border { Margin = new Thickness(0, NoteGap, 0, 0), Child = persistHint });
+
+        var section = SettingsColumn(
+            divider,
+            Setting(heading, intro),
+            Setting(savedField),
+            Setting(nameField),
+            Setting(baseField),
+            Setting(keyField),
+            Setting(modelField, hint),
+            actionsBlock);
 
         RefreshCustomDrop();
         RefreshCustomFields();
@@ -656,6 +700,7 @@ public sealed class SettingsWindow : Window
                     : "";
                 _customKeyBox.IsEnabled = profile != null;
             }
+
         }
         finally
         {
@@ -838,6 +883,22 @@ public sealed class SettingsWindow : Window
 
     internal string ThinkingHintForTest => _thinkingHint?.Text ?? "";
 
+    /// <summary>自检钩子：“打开思考”必须挂在模型接口的“高级参数”折叠面板内。</summary>
+    internal bool ThinkingInsideApiAdvancedForTest
+    {
+        get
+        {
+            DependencyObject? node = _thinkingCheck;
+            while (node != null)
+            {
+                if (ReferenceEquals(node, _apiAdvanced)) return true;
+                node = node is FrameworkElement fe ? fe.Parent : null;
+            }
+
+            return false;
+        }
+    }
+
     internal bool ThinkingOptionForTest => _s.Api.EnableThinking;
 
     internal void ToggleThinkingForTest(bool on)
@@ -882,6 +943,7 @@ public sealed class SettingsWindow : Window
         bool isCustom = provider == TranslationProviders.Custom;
         int seq = isCustom ? ++_testSeqCustom : ++_testSeqDeepSeek;
         label.Foreground = Theme.Sub;
+        label.Visibility = Visibility.Visible;
         label.Text = Loc.T("测试中…", "Testing…");
         var probe = Clone(_s);
         probe.Api.Provider = provider;
@@ -1003,39 +1065,35 @@ public sealed class SettingsWindow : Window
             _s.Hotkeys.InputText), 12, Theme.Sub);
         var simulateWarning = BuildSimulateWarning();
 
-        var advancedContent = new StackPanel { Orientation = Orientation.Vertical };
-        advancedContent.Children.Add(Theme.Field(extraLabel, extra, LabelW));
-        advancedContent.Children.Add(Theme.Field(sysLabel, sys, LabelW));
         var promptAdvancedHint = Theme.L("", 12, Theme.Sub);
         promptAdvancedHint.TextWrapping = TextWrapping.Wrap;
         _promptAdvancedHint = promptAdvancedHint;
-        advancedContent.Children.Add(promptAdvancedHint);
+        var advancedContent = SettingsColumn(
+            Setting(Theme.Field(extraLabel, extra, LabelW)),
+            Setting(Theme.Field(sysLabel, sys, LabelW), promptAdvancedHint));
         var promptAdvanced = new FoldPanel(Loc.T("高级", "Advanced"), advancedContent)
         {
             Margin = new Thickness(0, 6, 0, 0),
         };
         _promptAdvanced = promptAdvanced;
 
-        return Theme.Card(Loc.T("翻译行为", "Translation"),
-            Theme.Field(Loc.T("目标游戏", "Target game"), Theme.Row(10, gameDrop, editGamesBtn), LabelW),
-            Theme.L(Loc.T(
-                "写入提示词以约束该作品的术语与语气。「通用」不带具体作品名。识别区域与术语表按游戏分别保存，切换游戏会同时切换这两项；点「编辑…」可新增、重命名或删除游戏。",
-                 "Added to the prompt to constrain terms and tone; \"General\" uses no specific title. The capture region and glossary are stored per game and switch together with it; click Edit… to add, rename or delete games."),
-                12, Theme.Sub),
-            new Border { Height = 8 },
-            Theme.Field(screenLabel, Theme.Row(8, sourceLabel, src, Theme.L("→", 13, Theme.Sub), targetLabel, dst), LabelW),
-            Theme.Field(inputLabel, Theme.Row(8, Theme.L(Loc.T("源语言", "Source"), 12, Theme.Sub), inSrc,
-                Theme.L("→", 13, Theme.Sub), Theme.L(Loc.T("目标语言", "Target"), 12, Theme.Sub), inDst), LabelW),
-            Theme.Field(inputStyleLabel, styleDrop, LabelW),
-            styleHint,
-            simulate,
-            simulateHint,
-            simulateWarning,
-            new Border { Height = 8 },
-            Theme.Field(Loc.T("输出模式", "Output mode"), mode, LabelW),
-            modeHint,
-            Theme.Field(glossaryLabel, glossBtn!, LabelW),
-            glossaryHint,
+        var simulateBlock = Setting(simulate, simulateHint);
+        simulateWarning.Margin = new Thickness(0, NoteGap, 0, 0);
+        simulateBlock.Children.Add(simulateWarning);
+
+        return SettingsCard(Loc.T("翻译行为", "Translation"),
+            Setting(Theme.Field(Loc.T("目标游戏", "Target game"), Theme.Row(10, gameDrop, editGamesBtn), LabelW),
+                Theme.L(Loc.T(
+                    "写入提示词以约束该作品的术语与语气。「通用」不带具体作品名。识别区域与术语表按游戏分别保存，切换游戏会同时切换这两项；点「编辑…」可新增、重命名或删除游戏。",
+                    "Added to the prompt to constrain terms and tone; \"General\" uses no specific title. The capture region and glossary are stored per game and switch together with it; click Edit… to add, rename or delete games."),
+                    12, Theme.Sub)),
+            Setting(Theme.Field(screenLabel, Theme.Row(8, sourceLabel, src, Theme.L("→", 13, Theme.Sub), targetLabel, dst), LabelW)),
+            Setting(Theme.Field(inputLabel, Theme.Row(8, Theme.L(Loc.T("源语言", "Source"), 12, Theme.Sub), inSrc,
+                Theme.L("→", 13, Theme.Sub), Theme.L(Loc.T("目标语言", "Target"), 12, Theme.Sub), inDst), LabelW)),
+            Setting(Theme.Field(inputStyleLabel, styleDrop, LabelW), styleHint),
+            simulateBlock,
+            Setting(Theme.Field(Loc.T("输出模式", "Output mode"), mode, LabelW), modeHint),
+            Setting(Theme.Field(glossaryLabel, glossBtn!, LabelW), glossaryHint),
             promptAdvanced);
     }
 
@@ -1148,9 +1206,11 @@ public sealed class SettingsWindow : Window
             _inputStyleHint.Text = Loc.T(
                 "当前为 Google / 微软免费翻译：语言风格不可用；仅 DeepSeek AI / 自定义 AI 支持。",
                 "Google / Microsoft free translation does not support language styles; only DeepSeek AI / Custom AI do.");
+            _inputStyleHint.Foreground = Theme.Danger;
             return;
         }
 
+        _inputStyleHint.Foreground = Theme.Sub;
         var preset = InputStylePresets.Resolve(_s.Prompt.InputStyle);
         _inputStyleHint.Text = preset.Description + Loc.T(
             "\n仅用于 F9 输入翻译，不影响 F8 画面翻译；F9 窗口内可用数字键盘的 Num4 和 Num6 两个按键切换。",
@@ -1220,6 +1280,16 @@ public sealed class SettingsWindow : Window
 
     /// <summary>自检钩子：语言预设说明文本。</summary>
     internal string InputStyleHintForTest => _inputStyleHint?.Text ?? "";
+
+    internal Brush? InputStyleHintBrushForTest => _inputStyleHint?.Foreground;
+
+    internal string GlossaryHintForTest => _glossaryHint?.Text ?? "";
+
+    internal Brush? GlossaryHintBrushForTest => _glossaryHint?.Foreground;
+
+    internal static double SettingGapForTest => SettingGap;
+
+    internal static double NoteGapForTest => NoteGap;
 
     /// <summary>自检钩子：通过真实下拉选项点击切换语言预设。</summary>
     internal void SelectInputStyleForTest(string code)
@@ -1376,29 +1446,25 @@ public sealed class SettingsWindow : Window
             "Off: the protection is disabled and the overlay is hidden before each capture; NVIDIA Instant Replay can stay enabled."),
             12, Theme.Sub);
 
-        return Theme.Card(Loc.T("文本叠加层", "Text overlay"),
+        return SettingsCard(Loc.T("文本叠加层", "Text overlay"),
             previewHost,
-            new Border { Height = 10 },
-            Theme.Field(Loc.T("显示位置", "Position"), placement, LabelW),
-            placementHint,
-            Theme.Field(Loc.T("背景色", "Background"), Theme.Row(10, bg,
-                Theme.L(Loc.T("不透明度", "Opacity"), 12, Theme.Sub), bgOpacity), LabelW),
-            Theme.Field(Loc.T("文字色", "Text color"), Theme.Row(10, textColor,
-                Theme.L(Loc.T("字号", "Font size"), 12, Theme.Sub), fontSize), LabelW),
-            Theme.Field(Loc.T("边框", "Border"), Theme.Row(10, borderColor,
-                Theme.L(Loc.T("粗细", "Width"), 12, Theme.Sub), borderW), LabelW),
-            Theme.Field(Loc.T("字体", "Font"), font, LabelW),
-            Theme.Field(Loc.T("内边距/圆角", "Padding / radius"), Theme.Row(10, padding,
-                Theme.L(Loc.T("圆角", "Radius"), 12, Theme.Sub), radius), LabelW),
-            Theme.Field(Loc.T("对齐", "Alignment"), Theme.Row(10, align,
-                Theme.L(Loc.T("垂直", "Vertical"), 12, Theme.Sub), valign), LabelW),
-            Theme.Field(Loc.T("超出选区", "Overflow"), Theme.Row(10, overflow,
-                Theme.L(Loc.T("缩字下限", "Min font"), 12, Theme.Sub), minFont), LabelW),
+            Setting(Theme.Field(Loc.T("显示位置", "Position"), placement, LabelW), placementHint),
+            Setting(Theme.Field(Loc.T("背景色", "Background"), Theme.Row(10, bg,
+                Theme.L(Loc.T("不透明度", "Opacity"), 12, Theme.Sub), bgOpacity), LabelW)),
+            Setting(Theme.Field(Loc.T("文字色", "Text color"), Theme.Row(10, textColor,
+                Theme.L(Loc.T("字号", "Font size"), 12, Theme.Sub), fontSize), LabelW)),
+            Setting(Theme.Field(Loc.T("边框", "Border"), Theme.Row(10, borderColor,
+                Theme.L(Loc.T("粗细", "Width"), 12, Theme.Sub), borderW), LabelW)),
+            Setting(Theme.Field(Loc.T("字体", "Font"), font, LabelW)),
+            Setting(Theme.Field(Loc.T("内边距/圆角", "Padding / radius"), Theme.Row(10, padding,
+                Theme.L(Loc.T("圆角", "Radius"), 12, Theme.Sub), radius), LabelW)),
+            Setting(Theme.Field(Loc.T("对齐", "Alignment"), Theme.Row(10, align,
+                Theme.L(Loc.T("垂直", "Vertical"), 12, Theme.Sub), valign), LabelW)),
+            Setting(Theme.Field(Loc.T("超出选区", "Overflow"), Theme.Row(10, overflow,
+                Theme.L(Loc.T("缩字下限", "Min font"), 12, Theme.Sub), minFont), LabelW)),
             Theme.Row(18, showStatus, shadow),
             Theme.Row(18, autoFont, clickThrough),
-            new Border { Height = 8 },
-            excludeFromCapture,
-            excludeHint);
+            Setting(excludeFromCapture, excludeHint));
     }
 
     private StackPanel ColorField(string initial, Action<string> onChange)
@@ -1497,20 +1563,19 @@ public sealed class SettingsWindow : Window
             "The capture region is stored per target game (switch it under Translation); different games never share one."),
             12, Theme.Sub);
 
-        return Theme.Card(Loc.T("热键与识别区域", "Hotkeys & capture region"),
-            Theme.Field(Loc.T("翻译热键", "Translate hotkey"), Theme.Row(10, _hotkeyTranslateBtn,
+        return SettingsCard(Loc.T("热键与识别区域", "Hotkeys & capture region"),
+            Setting(Theme.Field(Loc.T("翻译热键", "Translate hotkey"),
+                    Theme.Row(10, _hotkeyTranslateBtn), LabelW),
                 Theme.L(Loc.T("截图 → 识别 → 叠加显示；再次按下隐藏", "Capture → recognize → overlay; press again to hide"),
-                    12, Theme.Sub)), LabelW),
-            Theme.Field(Loc.T("输入热键", "Input hotkey"), Theme.Row(10, _hotkeyInputBtn,
+                    12, Theme.Sub)),
+            Setting(Theme.Field(Loc.T("输入热键", "Input hotkey"),
+                    Theme.Row(10, _hotkeyInputBtn), LabelW),
                 Theme.L(Loc.T("以识别区域左上角为锚点弹出输入框", "Opens the input box anchored to the region"),
-                    12, Theme.Sub)), LabelW),
-            Theme.Field(Loc.T("重新选区热键", "Select-region hotkey"), Theme.Row(10, _hotkeyRegionBtn, clearRegion),
-                LabelW),
-            regionHotkeyHint,
-            hint,
-            new Border { Height = 10 },
-            Theme.Field(Loc.T("识别区域", "Capture region"), regionRow, LabelW),
-            regionHint);
+                    12, Theme.Sub)),
+            Setting(Theme.Field(Loc.T("重新选区热键", "Select-region hotkey"),
+                    Theme.Row(10, _hotkeyRegionBtn, clearRegion), LabelW),
+                regionHotkeyHint, hint),
+            Setting(Theme.Field(Loc.T("识别区域", "Capture region"), regionRow, LabelW), regionHint));
     }
 
     private async Task PickRegion()
@@ -1707,7 +1772,7 @@ public sealed class SettingsWindow : Window
             "When enabled, the startup page checks for a new version in the background; the result is shown on the startup page only (never a popup). You can also check manually from the startup page or the tray menu."),
             12, Theme.Sub);
 
-        return Theme.Card(Loc.T("关于", "About"),
+        var info = Setting(
             Theme.L(Loc.F("GameTrans 游译 v{0} · 面向 PC 游戏的实时聊天翻译",
                 "GameTrans v{0} · Real-time chat translator for PC games", AppInfo.Version), 12, Theme.Sub),
             Theme.L(Loc.T(
@@ -1716,15 +1781,17 @@ public sealed class SettingsWindow : Window
                 12, Theme.Sub),
             Theme.L(Loc.T("界面支持简体中文 / English 切换。",
                 "The UI can switch between 简体中文 / English."),
-                12, Theme.Sub),
-            new Border { Height = 8 },
-            checkUpdates,
-            checkUpdatesHint,
-            new Border { Height = 10 },
-            links,
-            community,
-            new Border { Height = 10 },
-            openBtn);
+                12, Theme.Sub));
+        var footer = new StackPanel { Orientation = Orientation.Vertical };
+        footer.Children.Add(links);
+        footer.Children.Add(community);
+        openBtn.Margin = new Thickness(0, SettingGap, 0, 0);
+        footer.Children.Add(openBtn);
+
+        return SettingsCard(Loc.T("关于", "About"),
+            info,
+            Setting(checkUpdates, checkUpdatesHint),
+            footer);
     }
 
     private static void CopyQQGroup()

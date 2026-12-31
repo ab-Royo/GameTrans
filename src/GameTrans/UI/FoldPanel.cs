@@ -21,13 +21,13 @@ internal sealed class FoldPanel : StackPanel
 
         _header = Theme.L("", 13, Theme.Accent, true);
         _header.Cursor = Cursors.Hand;
-        _header.Margin = new Thickness(0, 4, 0, 2);
+        _header.Margin = new Thickness(0);
         _header.MouseLeftButtonUp += (_, _) => Toggle();
 
         _bodyHost = new Border
         {
             Child = content,
-            Margin = new Thickness(0, 4, 0, 2),
+            Margin = new Thickness(0, 8, 0, 0),
             Visibility = expanded ? Visibility.Visible : Visibility.Collapsed,
         };
 

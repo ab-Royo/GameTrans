@@ -21,6 +21,8 @@ internal static class Theme
     public static readonly Brush Text = new SolidColorBrush(TextColor);
     public static readonly Brush Sub = new SolidColorBrush(SubColor);
     public static readonly Brush Line = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#32353D")!);
+    public static readonly Color DangerColor = Color.FromRgb(0xFF, 0x6B, 0x6B);
+    public static readonly Brush Danger = new SolidColorBrush(DangerColor);
 
     public static readonly FontFamily Font = new("Microsoft YaHei UI, Segoe UI, Microsoft YaHei");
     public static readonly FontFamily Mono = new("Cascadia Mono, Consolas, Courier New");
@@ -37,6 +39,7 @@ internal static class Theme
         Text.Freeze();
         Sub.Freeze();
         Line.Freeze();
+        Danger.Freeze();
     }
 
     public static Color ParseColor(string? hex, Color fallback)
@@ -251,7 +254,7 @@ internal static class Theme
 
     public static Border Field(TextBlock lb, UIElement control, double labelWidth = 96)
     {
-        var g = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        var g = new Grid { Margin = new Thickness(0) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(labelWidth) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         lb.VerticalAlignment = VerticalAlignment.Center;

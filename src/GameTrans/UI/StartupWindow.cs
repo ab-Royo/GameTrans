@@ -408,8 +408,10 @@ public sealed class StartupWindow : Window
             : Loc.T("术语表（不可用）", "Glossary (unavailable)");
         if (!promptAvailable)
         {
-            _glossaryValue.Text = Loc.T("不可用（免费翻译）", "Unavailable (free engine)");
-            _glossaryValue.Foreground = Theme.Sub;
+            _glossaryValue.Text = Loc.T(
+                "不可用（免费翻译不支持此功能，仅DeepSeek AI / 自定义AI 支持）",
+                "Unavailable (free translation does not support this feature; DeepSeek AI / Custom AI only)");
+            _glossaryValue.Foreground = Theme.Danger;
         }
         else
         {
@@ -433,9 +435,11 @@ public sealed class StartupWindow : Window
             _inputStyleHint.Text = Loc.T(
                 "当前为免费翻译：语言风格不可用（仅 DeepSeek AI / 自定义 AI 支持）。",
                 "Free translators do not support language styles (DeepSeek AI / Custom AI only).");
+            _inputStyleHint.Foreground = Theme.Danger;
             return;
         }
 
+        _inputStyleHint.Foreground = Theme.Sub;
         var preset = InputStylePresets.Resolve(_s.Prompt.InputStyle);
         var shortcut = Loc.T(
             "仅用于 F9 输入翻译；在 F9 窗口内按数字键盘的 Num4 和 Num6 两个按键切换。",
@@ -593,9 +597,13 @@ public sealed class StartupWindow : Window
     /// <summary>自检用：语言预设提示文本。</summary>
     internal string InputStyleHintForTest => _inputStyleHint.Text;
 
+    internal Brush? InputStyleHintBrushForTest => _inputStyleHint.Foreground;
+
     internal bool InputStyleEnabledForTest => _inputStyleDrop.IsEnabled;
 
     internal string GlossaryValueForTest => _glossaryValue.Text;
+
+    internal Brush? GlossaryValueBrushForTest => _glossaryValue.Foreground;
 
     internal bool GlossaryButtonEnabledForTest => _glossaryButton.IsEnabled;
 

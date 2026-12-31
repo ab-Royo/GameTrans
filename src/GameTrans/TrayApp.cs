@@ -676,7 +676,7 @@ public sealed class TrayApp : IDisposable
         }
     }
 
-    /// <summary>F9：在选区下方展开输入框；已打开时只把它重新拉到前台，不叠新窗口。</summary>
+    /// <summary>F9：在选区下方展开输入框；已打开时再按一次直接关闭（等同 Esc）。</summary>
     private void InputHotkey()
     {
         if (IsDuplicatePress(ref _lastInputFireTick)) return;
@@ -684,7 +684,7 @@ public sealed class TrayApp : IDisposable
 
         if (_inputWindow is { IsVisible: true } opened)
         {
-            opened.Reactivate();
+            opened.Close();
             return;
         }
 

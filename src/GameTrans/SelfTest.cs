@@ -760,6 +760,10 @@ internal static class SelfTest
                 var w = new SettingsWindow(s, _ => { });
                 if (w.ApiAdvancedExpandedForTest) throw new Exception("模型接口“高级参数”默认应折叠");
                 if (w.PromptAdvancedExpandedForTest) throw new Exception("翻译行为“高级”默认应折叠");
+                if (!w.ThinkingInsideApiAdvancedForTest)
+                    throw new Exception("“打开思考”应位于模型接口的高级参数内");
+                if (SettingsWindow.SettingGapForTest != 12 || SettingsWindow.NoteGapForTest != 4)
+                    throw new Exception("设置页统一间距应为设置项之间 12、设置项与备注 4");
                 if (w.ScreenshotDetailOptionForTest != "auto" || w.ScreenshotDetailValueForTest != "auto")
                     throw new Exception($"截图细节下拉默认应为 auto，实际 option={w.ScreenshotDetailOptionForTest} value={w.ScreenshotDetailValueForTest}");
 
@@ -1090,6 +1094,8 @@ internal static class SelfTest
         {
             try
             {
+                static bool IsDanger(Brush? b) =>
+                    b is SolidColorBrush sb && sb.Color == Theme.DangerColor;
                 Loc.SetLanguage(Loc.Chinese);
                 var s = new AppSettings();
                 s.Normalize();
@@ -1122,6 +1128,14 @@ internal static class SelfTest
                     throw new Exception("设置页 Google 引擎名称缺少备注: " + settings.ProviderDropValueForTest);
                 if (!settings.InputStyleHintForTest.Contains("不可用", StringComparison.Ordinal))
                     throw new Exception("设置页免费模式未标记语言风格不可用");
+                if (!IsDanger(settings.InputStyleHintBrushForTest))
+                    throw new Exception("设置页免费模式语言预设提示应为红色");
+                const string glossaryUnavailable =
+                    "不可用（免费翻译不支持此功能，仅DeepSeek AI / 自定义AI 支持）";
+                if (settings.GlossaryHintForTest != glossaryUnavailable)
+                    throw new Exception("设置页免费模式术语表提示文案异常: " + settings.GlossaryHintForTest);
+                if (!IsDanger(settings.GlossaryHintBrushForTest))
+                    throw new Exception("设置页免费模式术语表提示应为红色");
 
                 settings.SetProviderForTest(TranslationProviders.Microsoft);
                 if (settings.InputStyleEnabledForTest || settings.GlossaryEnabledForTest)
@@ -1139,6 +1153,9 @@ internal static class SelfTest
                 settings.SetProviderForTest(TranslationProviders.DeepSeek);
                 if (!settings.InputStyleEnabledForTest || !settings.GlossaryEnabledForTest)
                     throw new Exception("切回 DeepSeek 后语言风格 / 术语表未恢复可用");
+                if (IsDanger(settings.InputStyleHintBrushForTest) ||
+                    IsDanger(settings.GlossaryHintBrushForTest))
+                    throw new Exception("切回 DeepSeek 后不可用提示仍为红色");
                 settings.Close();
 
                 var google = new AppSettings();
@@ -1150,6 +1167,11 @@ internal static class SelfTest
                 if (!startup.InputStyleHintForTest.Contains("不可用", StringComparison.Ordinal) ||
                     !startup.GlossaryValueForTest.Contains("不可用", StringComparison.Ordinal))
                     throw new Exception("启动页免费模式未标记语言风格 / 术语表不可用");
+                if (!IsDanger(startup.InputStyleHintBrushForTest) ||
+                    !IsDanger(startup.GlossaryValueBrushForTest))
+                    throw new Exception("启动页免费模式语言预设 / 术语表提示应为红色");
+                if (startup.GlossaryValueForTest != glossaryUnavailable)
+                    throw new Exception("启动页免费模式术语表提示文案异常: " + startup.GlossaryValueForTest);
                 if (!startup.ProviderDropValueForTest.Contains("效果差", StringComparison.Ordinal) ||
                     !startup.ProviderDropValueForTest.Contains("需外网", StringComparison.Ordinal))
                     throw new Exception("启动页 Google 引擎名称缺少备注: " + startup.ProviderDropValueForTest);
