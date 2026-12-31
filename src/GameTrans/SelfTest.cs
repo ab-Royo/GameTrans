@@ -1613,7 +1613,10 @@ internal static class SelfTest
                 var sys = Prompts.System(s);
                 if (!sys.Contains("反胡说约束")) throw new Exception(mode + " 缺少反胡说约束段");
                 if (!sys.Contains("输出格式")) throw new Exception(mode + " 缺少任务格式段");
-                if (!sys.Contains("只输出：(无文字)")) throw new Exception(mode + " 缺少 (无文字) 输出模式规则");
+                if (!sys.Contains("只输出：(无文字)") ||
+                    !sys.Contains("画面中没有可读文字") ||
+                    !sys.Contains("无需进行翻译"))
+                    throw new Exception(mode + " 缺少 (无文字) 输出模式规则");
                 if (mode == "bilingual" && !sys.Contains("原文 ⇢ 译文"))
                     throw new Exception("双语模式缺少「原文 ⇢ 译文」规则");
                 if (mode != "bilingual" && sys.Contains("原文 ⇢ 译文"))

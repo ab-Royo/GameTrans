@@ -57,9 +57,10 @@ public static class PromptFragments
         var mode = s.Prompt.OutputMode;
         var isOcr = mode == "ocr";
 
+        const string noTextRule = "若画面中没有可读文字，只输出：(无文字)，无需进行翻译。";
         var task = isOcr
-            ? "任务：只识别并转写图片中所有可见文字，不做翻译。"
-            : $"任务：识别图片中所有可见文字，并翻译成{target}。";
+            ? $"任务：只识别并转写图片中所有可见文字，不做翻译。\n{noTextRule}"
+            : $"任务：识别图片中所有可见文字，并翻译成{target}。\n{noTextRule}";
         yield return new PromptFragment(PromptPart.TaskFormat, "screen.task",
             $"源语言：{source}；目标语言：{target}。\n{task}");
 
@@ -71,7 +72,7 @@ public static class PromptFragments
         if (isOcr)
         {
             sb.AppendLine($"{n++}. 忽略 UI 图标、按钮边框、血条数字等与文字无关的元素。");
-            sb.Append($"{n}. 若画面中确实没有可读文字，只输出：(无文字)");
+            sb.Append($"{n}. {noTextRule}");
         }
         else
         {
@@ -80,7 +81,7 @@ public static class PromptFragments
 
             sb.AppendLine($"{n++}. 译文必须是{target}，不要混入原文语言；玩家 ID、频道标签（如 [Team]/[All]）、数字和技能按键可以保留原样。");
             sb.AppendLine($"{n++}. 忽略 UI 图标、按钮边框、血条数字等与对话无关的元素。");
-            sb.Append($"{n}. 若画面中确实没有可读文字，只输出：(无文字)");
+            sb.Append($"{n}. {noTextRule}");
         }
 
         yield return new PromptFragment(PromptPart.TaskFormat, "screen.format", sb.ToString());
