@@ -185,10 +185,10 @@ dotnet build GameTrans.sln -c Release
 powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 ```
 
-产物位于 `dist/`，文件名形如 `GameTrans_v2.1.1.exe`（版本号取自项目文件），可直接分发或上传 GitHub Release。需要单独自检时：
+产物位于 `dist/`，文件名形如 `GameTrans_v2.2.0.exe`（版本号取自项目文件），可直接分发或上传 GitHub Release。需要单独自检时：
 
 ```powershell
-dist\GameTrans_v2.1.1.exe --selftest .\out
+dist\GameTrans_v2.2.0.exe --selftest .\out
 ```
 
 ## 命令行参数
