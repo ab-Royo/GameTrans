@@ -606,6 +606,7 @@ public sealed class TrayApp : IDisposable
         {
             _cts?.Cancel();
             _overlay.Dismiss();
+            Log.Info("F8 隐藏叠加层并取消进行中的请求");
             return;
         }
 
@@ -623,6 +624,10 @@ public sealed class TrayApp : IDisposable
             Toast(Loc.T("识别区域无效，请重新设置", "Invalid capture region; please set it again"), true);
             return;
         }
+
+        Log.Info($"F8 开始翻译: 引擎={TranslationProviders.Display(_settings)}, " +
+                 $"区域={region.Width}x{region.Height}@({region.Left},{region.Top}), " +
+                 $"模式={_settings.Prompt.OutputMode}, 语言={_settings.Prompt.SourceLanguage}→{_settings.Prompt.TargetLanguage}");
 
         var cts = new CancellationTokenSource();
         var previous = _cts;
@@ -664,12 +669,12 @@ public sealed class TrayApp : IDisposable
                 ? $"{r.ElapsedMs} ms · {TranslationProviders.EngineLabel(_settings)}"
                 : null;
             _overlay.UpdateText(r.Text, status);
-            Log.Info($"翻译成功 {r.ElapsedMs}ms, {r.Text.Length} 字");
+            Log.Info($"F8 翻译成功 {r.ElapsedMs}ms, {r.Text.Length} 字, 引擎={TranslationProviders.Display(_settings)}\nF8 译文:\n{r.Text}");
         }
         else
         {
             _overlay.UpdateText(Loc.T("翻译失败\n", "Translation failed\n") + r.Error, null);
-            Log.Warn("翻译失败: " + r.Error);
+            Log.Warn("F8 翻译失败: " + r.Error);
 
             // 网络层面的失败（status=0）顺带刷新网络状态，启动页/托盘能直接看到排查建议。
             if (r.StatusCode == 0) _ = RefreshNetworkAsync(notify: false);

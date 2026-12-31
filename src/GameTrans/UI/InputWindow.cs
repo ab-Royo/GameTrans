@@ -561,6 +561,9 @@ public sealed class InputWindow : Window
         _lastSource = text;
         _input.IsReadOnly = true;
         SetStatus(Loc.T("翻译中…", "Translating…"), Theme.Sub);
+        Log.Info($"F9 翻译开始: 引擎={TranslationProviders.Display(_settings)}, " +
+                 $"预设={InputStylePresets.Resolve(_settings.Prompt.InputStyle).DisplayName}, " +
+                 $"模式={_settings.Prompt.OutputMode}\nF9 输入原文:\n{text}");
 
         try
         {
@@ -569,6 +572,7 @@ public sealed class InputWindow : Window
 
             if (!r.Ok)
             {
+                Log.Warn("F9 翻译失败: " + r.Error);
                 SetStatus(r.Error ?? Loc.T("翻译失败", "Translation failed"),
                     new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)));
 
@@ -581,6 +585,7 @@ public sealed class InputWindow : Window
             _hasResult = true;
             _input.Text = r.Text;
             _input.SelectAll();
+            Log.Info($"F9 译文（{r.ElapsedMs} ms）:\n{r.Text}");
 
             if (_settings.Behavior.SimulateInput)
             {

@@ -16,7 +16,6 @@ public static class SettingsStore
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GameTrans");
 
     public static string SettingsPath => Path.Combine(DataDir, "settings.json");
-    public static string LogPath => Path.Combine(DataDir, "GameTrans.log");
 
     public static AppSettings Load()
     {
@@ -145,6 +144,100 @@ public static class SettingsStore
 public static class Log
 {
     private static readonly object Gate = new();
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
+    private static string? _sessionPath;
+
+    /// <summary>本次启动的日志文件路径；未开始会话时为 null。</summary>
+    public static string? CurrentPath => _sessionPath;
+
+    /// <summary>
+    /// 每次正常启动调用一次：新建本次日志文件，并只保留最近 3 个日志。
+    /// 自检 / 演示模式不调用，避免误删用户日志。
+    /// </summary>
+    public static void BeginSession()
+    {
+        lock (Gate)
+        {
+            if (_sessionPath != null) return;
+            try
+            {
+                Directory.CreateDirectory(SettingsStore.DataDir);
+                var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
+                var path = Path.Combine(SettingsStore.DataDir, $"GameTrans_{stamp}.log");
+                for (int i = 2; File.Exists(path); i++)
+                    path = Path.Combine(SettingsStore.DataDir, $"GameTrans_{stamp}_{i}.log");
+                File.WriteAllText(path, "", Utf8NoBom);
+                _sessionPath = path;
+                PruneLogs(SettingsStore.DataDir, path);
+            }
+            catch
+            {
+                _sessionPath = null;
+            }
+        }
+    }
+
+    /// <summary>保留最近的 3 个 GameTrans 日志（包含当前文件），其余删除。</summary>
+    internal static int PruneLogs(string directory, string currentPath)
+    {
+        int deleted = 0;
+        try
+        {
+            var files = Directory.GetFiles(directory, "GameTrans*.log*")
+                .Where(File.Exists)
+                .Select(p => new FileInfo(p))
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .ThenByDescending(f => f.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { currentPath };
+            foreach (var fi in files)
+            {
+                if (keep.Count >= 3) break;
+                keep.Add(fi.FullName);
+            }
+
+            foreach (var fi in files)
+            {
+                if (keep.Contains(fi.FullName)) continue;
+                try
+                {
+                    fi.Delete();
+                    deleted++;
+                }
+                catch
+                {
+                    // 单个旧日志删除失败不影响当前会话
+                }
+            }
+        }
+        catch
+        {
+            // 清理失败不影响主流程
+        }
+
+        return deleted;
+    }
+
+    /// <summary>启动时记录完整配置快照；API Key 字段只显示是否已配置，不写入任何密钥内容。</summary>
+    public static string SettingsSnapshot(AppSettings s)
+    {
+        try
+        {
+            var clone = JsonSerializer.Deserialize<AppSettings>(
+                JsonSerializer.Serialize(s, AppSettings.JsonOpts), AppSettings.JsonOpts) ?? new AppSettings();
+            clone.Api.ApiKeyProtected = MaskKey(clone.Api.ApiKeyProtected);
+            foreach (var profile in clone.Api.CustomApis)
+                profile.ApiKeyProtected = MaskKey(profile.ApiKeyProtected);
+            return JsonSerializer.Serialize(clone, AppSettings.JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return "(配置快照序列化失败: " + ex.Message + ")";
+        }
+    }
+
+    private static string MaskKey(string? protectedValue) =>
+        string.IsNullOrWhiteSpace(protectedValue) ? "" : "(已配置，已隐藏)";
 
     public static void Info(string msg) => Write("INFO", msg);
     public static void Warn(string msg) => Write("WARN", msg);
@@ -156,18 +249,10 @@ public static class Log
         {
             lock (Gate)
             {
-                Directory.CreateDirectory(SettingsStore.DataDir);
-                var fi = new FileInfo(SettingsStore.LogPath);
-                if (fi.Exists && fi.Length > 2 * 1024 * 1024)
-                {
-                    var bak = SettingsStore.LogPath + ".1";
-                    File.Delete(bak);
-                    File.Move(SettingsStore.LogPath, bak);
-                }
-
-                File.AppendAllText(SettingsStore.LogPath,
+                if (_sessionPath == null) return;
+                File.AppendAllText(_sessionPath,
                     $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {msg}{Environment.NewLine}",
-                    Encoding.UTF8);
+                    Utf8NoBom);
             }
         }
         catch

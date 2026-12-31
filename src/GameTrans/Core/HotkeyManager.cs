@@ -343,6 +343,8 @@ public sealed class HotkeyManager : IDisposable
 
         try
         {
+            Log.Info($"热键按下: {KeyName.Format(binding.Mods, binding.Vk)} → {binding.Label}" +
+                     (fromPoll ? "（轮询）" : "（原生）"));
             binding.Fire();
         }
         catch (Exception ex)

@@ -473,6 +473,66 @@ internal static class SelfTest
                 $"release file name=GameTrans_v{AppInfo.Version}.exe");
         });
 
+        Step("日志：配置快照脱敏、系统信息与最多保留 3 个日志", () =>
+        {
+            var s = new AppSettings();
+            s.Prompt.SystemPrompt = "自定义提示词-唯一标记";
+            s.Prompt.ExtraInstruction = "附加指令-唯一标记";
+            s.Glossary.Add(new GlossaryEntry { Term = "黑话甲", Meaning = "含义乙" });
+            s.Api.ApiKeyProtected = "SECRET-PROTECTED-DEEPSEEK";
+            s.Api.CustomApis.Add(new CustomApiProfile
+            {
+                Name = "测试接口",
+                BaseUrl = "https://example.com/v1",
+                Model = "vision-test",
+                ApiKeyProtected = "SECRET-CUSTOM",
+            });
+            s.Normalize();
+            var snap = Log.SettingsSnapshot(s);
+            if (!snap.Contains("自定义提示词-唯一标记", StringComparison.Ordinal) ||
+                !snap.Contains("附加指令-唯一标记", StringComparison.Ordinal) ||
+                !snap.Contains("黑话甲", StringComparison.Ordinal) ||
+                !snap.Contains("含义乙", StringComparison.Ordinal))
+                throw new Exception("启动配置快照缺少自定义提示词 / 附加指令 / 术语表");
+            if (snap.Contains("SECRET-PROTECTED-DEEPSEEK", StringComparison.Ordinal) ||
+                snap.Contains("SECRET-CUSTOM", StringComparison.Ordinal) ||
+                !snap.Contains("已配置，已隐藏", StringComparison.Ordinal))
+                throw new Exception("启动配置快照未隐藏 API Key");
+
+            var info = SystemInfo.Describe();
+            if (!info.Contains("操作系统", StringComparison.Ordinal) ||
+                !info.Contains("CPU", StringComparison.Ordinal) ||
+                !info.Contains("内存", StringComparison.Ordinal) ||
+                !info.Contains("显卡", StringComparison.Ordinal))
+                throw new Exception("系统信息日志缺少必要字段: " + info);
+
+            var dir = Path.Combine(Path.GetTempPath(), "gametrans-log-retain-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    var p = Path.Combine(dir, $"GameTrans_old_{i}.log");
+                    File.WriteAllText(p, "x");
+                    File.SetLastWriteTimeUtc(p, DateTime.UtcNow.AddMinutes(-10 - i));
+                }
+
+                var current = Path.Combine(dir, "GameTrans_current.log");
+                File.WriteAllText(current, "x");
+                File.SetLastWriteTimeUtc(current, DateTime.UtcNow.AddMinutes(1));
+                int deleted = Log.PruneLogs(dir, current);
+                var remaining = Directory.GetFiles(dir, "GameTrans*.log*").Select(Path.GetFileName).ToArray();
+                if (remaining.Length != 3 || !remaining.Contains("GameTrans_current.log") || deleted != 3)
+                    throw new Exception($"日志保留规则异常：剩余 {remaining.Length} 个，删除 {deleted} 个: {string.Join(", ", remaining)}");
+                if (File.Exists(Path.Combine(dir, "GameTrans_old_4.log")))
+                    throw new Exception("最旧的日志未被清除");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { /* 清理失败不影响自检 */ }
+            }
+        });
+
         Step("多显示器窗口工作区夹紧（设置页不越界）", () =>
         {
             // 1080p 100% 的第二屏：设置窗口 780x830 放得下，应居中在第二屏工作区。

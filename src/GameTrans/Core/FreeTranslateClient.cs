@@ -165,6 +165,7 @@ public sealed class FreeTranslateClient
                     "No text recognized. Check the capture region, or set the source language to the game's language."),
                 sw.ElapsedMilliseconds);
 
+        Log.Info("F8 OCR 识别原文:\n" + ocrText.Trim());
         if (s.Prompt.OutputMode == "ocr")
             return new TranslationResult(true, ocrText.Trim(), null, sw.ElapsedMilliseconds, 200);
 

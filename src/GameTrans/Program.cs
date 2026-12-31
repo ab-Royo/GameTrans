@@ -69,10 +69,13 @@ public static class Program
             return 0;
         }
 
+        Log.BeginSession();
         var settings = SettingsStore.Load();
         Loc.SetLanguage(settings.Ui.Language);
         Log.Info($"启动 v{Core.AppInfo.Version} · 配置目录 {SettingsStore.DataDir} · 目标游戏 {settings.Games.Current}" +
                  $" · 区域 {settings.Region.Width}x{settings.Region.Height}");
+        Log.Info("系统信息:\n" + SystemInfo.Describe());
+        Log.Info("启动配置快照（API Key 已隐藏）:\n" + Log.SettingsSnapshot(settings));
 
         var app = new Application
         {
