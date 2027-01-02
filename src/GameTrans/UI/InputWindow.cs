@@ -469,6 +469,8 @@ public sealed class InputWindow : Window
         _settings.Api.Temperature = live.Api.Temperature;
         _settings.Api.TimeoutSeconds = live.Api.TimeoutSeconds;
         _settings.Api.EnableThinking = live.Api.EnableThinking;
+        _settings.Api.TwoStagePipeline = live.Api.TwoStagePipeline;
+        _settings.Api.MissedTranslationCheck = live.Api.MissedTranslationCheck;
         _settings.Api.CustomApis = live.Api.CustomApis.Select(p => p.Clone()).ToList();
         _settings.Api.CustomApiId = live.Api.CustomApiId;
         _settings.Prompt.InputSourceLanguage = live.Prompt.InputSourceLanguage;

@@ -137,6 +137,18 @@ public sealed class ApiOptions
     /// </summary>
     public bool EnableThinking { get; set; }
 
+    /// <summary>
+    /// F8 画面翻译是否使用“先识图转写、再纯文本翻译”的两阶段管线；默认开启。
+    /// 关闭后恢复单次视觉请求（模型看图并直接翻译）。
+    /// </summary>
+    public bool TwoStagePipeline { get; set; } = true;
+
+    /// <summary>
+    /// 两阶段翻译后是否逐行检查仍照抄外语的漏译行并补译一次；默认关闭。
+    /// 关闭时只做批量翻译，不额外发起补译请求。
+    /// </summary>
+    public bool MissedTranslationCheck { get; set; }
+
     /// <summary>当前选中的自定义接口；未选中或已被删除时为 null。</summary>
     [JsonIgnore]
     public CustomApiProfile? CurrentCustomApi =>
@@ -215,6 +227,12 @@ public sealed class CustomApiProfile
     /// <summary>是否对自定义接口发送 reasoning_effort=high（仅支持该参数的模型可开启）。</summary>
     public bool EnableThinking { get; set; }
 
+    /// <summary>
+    /// 该接口的 F8 是否使用“先识图转写、再纯文本翻译”的两阶段管线；默认关闭，
+    /// 保持单次视觉请求（部分自定义接口对多轮文本请求的兼容性未知）。
+    /// </summary>
+    public bool TwoStagePipeline { get; set; }
+
     /// <summary>是否已填够可调用的字段（名称可空，地址与模型必填）。</summary>
     [JsonIgnore]
     public bool IsConfigured =>
@@ -257,6 +275,7 @@ public sealed class CustomApiProfile
         TimeoutSeconds = TimeoutSeconds,
         ScreenshotDetail = ScreenshotDetail,
         EnableThinking = EnableThinking,
+        TwoStagePipeline = TwoStagePipeline,
     };
 
 }

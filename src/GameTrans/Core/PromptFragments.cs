@@ -9,6 +9,7 @@ namespace GameTrans.Core;
 public static class PromptFragments
 {
     public const string AntiHallucinationId = "constraints.anti-hallucination";
+    public const string NoTextToken = "(无文字)";
 
     /// <summary>游戏语境：身份与作品名（通用游戏不写具体作品名）。</summary>
     public static PromptFragment GameIdentity(AppSettings s, PromptScope scope)
@@ -85,6 +86,43 @@ public static class PromptFragments
         }
 
         yield return new PromptFragment(PromptPart.TaskFormat, "screen.format", sb.ToString());
+    }
+
+    /// <summary>
+    /// F8 第一阶段（识别）：只逐行转写画面中真实可见的文字，不翻译、不补写。
+    /// 与输出模式、目标语言、自定义提示词无关，保证后续翻译阶段只拿到“画面真实文字”。
+    /// </summary>
+    public static IEnumerable<PromptFragment> ScreenRecognize()
+    {
+        yield return new PromptFragment(PromptPart.TaskFormat, "screen.recognize.task",
+            "任务：只识别并逐行转写这张游戏截图里真实可见的文字，不做翻译。\n" +
+            $"若画面中没有可读文字，只输出：{NoTextToken}");
+        yield return new PromptFragment(PromptPart.Constraints, "screen.recognize.constraints",
+            "转写规则（必须严格遵守）：\n" +
+            "1. 只输出画面中确实可见的字符：保持原文语言、大小写、标点、数字与分行。原文是外语就照抄外语，不要翻成其他语言。\n" +
+            "2. 按从上到下、从左到右的顺序逐行输出；不要合并、拆分或调整行序，也不要自行加空行。\n" +
+            "3. 禁止翻译、改写、纠错、补全、总结或解释；禁止根据游戏语境猜测、联想或编造任何台词、玩家名、聊天内容。画面中没有出现的文字一律不得输出。\n" +
+            "4. 忽略纯图标、血条、按钮边框等非文字元素，不要把图案描述成文字。\n" +
+            "5. 只输出转写结果；不要输出编号、引号、Markdown、代码块、说明，也不要加「原文：」「识别结果：」这类前缀。");
+    }
+
+    /// <summary>
+    /// F8 第二阶段（翻译）：只翻译用户消息里给出的识别原文，逐行对应，不允许增补。
+    /// 原文中只要出现非目标语言的文字就必须译出，避免“有外语不翻译”。
+    /// </summary>
+    public static IEnumerable<PromptFragment> ScreenTranslateTask(AppSettings s)
+    {
+        var target = Languages.PromptName(s.Prompt.TargetLanguage);
+        yield return new PromptFragment(PromptPart.TaskFormat, "screen.translate.task",
+            $"任务：把用户消息中提供的识别原文逐行翻译成{target}。这些原文是从截图中识别出的全部文字，是唯一的翻译素材。\n" +
+            $"原文中只要出现与{target}不同的语言，就必须翻译成{target}，不得原样照抄或遗漏。\n" +
+            "即使原文只是单个外语单词、短语或句子，也要翻译；通用电竞缩写（如 gg、wp、ez、lol）、玩家 ID、频道标签（如 [Team]/[All]）、数字和技能按键可以保留原样。\n" +
+            "不得新增、补全、猜测或编造原文中没有的词句。");
+        yield return new PromptFragment(PromptPart.TaskFormat, "screen.translate.format",
+            "输出格式：\n" +
+            "1. 严格保持原文的行数与先后顺序：一行原文对应一行译文，不合并、不拆分、不加空行。\n" +
+            "2. 只输出译文；不要输出原文、编号、解释、Markdown 或「译文：」这类前缀。\n" +
+            "3. 原文已经是目标语言的，原样输出该行即可。");
     }
 
     /// <summary>F9 任务格式：语言方向、翻译 / 转写任务与分行规则。</summary>

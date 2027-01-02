@@ -62,6 +62,8 @@ internal static class SelfTest
             if (s.Behavior.SimulateInput) throw new Exception("模拟输入默认应关闭");
             if (!s.Behavior.CopyInputResult) throw new Exception("F9 默认应自动复制到剪贴板");
             if (s.Api.EnableThinking) throw new Exception("「打开思考」默认应关闭");
+            if (!s.Api.TwoStagePipeline) throw new Exception("两阶段管线默认应开启");
+            if (s.Api.MissedTranslationCheck) throw new Exception("漏译校验默认应关闭");
             if (s.Api.ScreenshotDetail != "auto")
                 throw new Exception("截图细节默认应为 auto: " + s.Api.ScreenshotDetail);
             if (!s.Overlay.ExcludeFromCapture) throw new Exception("叠加层默认应从截图 / 录制中排除");
@@ -860,6 +862,56 @@ internal static class SelfTest
             }
         });
 
+        Step("设置页高级参数：两阶段管线 / 漏译校验 / 自定义接口开关", () =>
+        {
+            try
+            {
+                Loc.SetLanguage(Loc.Chinese);
+                var s = new AppSettings();
+                s.Normalize();
+                var w = new SettingsWindow(s, _ => { });
+                if (!w.TwoStageInsideApiAdvancedForTest || !w.MissedCheckInsideApiAdvancedForTest)
+                    throw new Exception("两阶段管线 / 漏译校验应位于 DeepSeek 高级参数内");
+                if (!w.TwoStageCheckedForTest || !w.TwoStageOptionForTest)
+                    throw new Exception("两阶段管线复选框默认应勾选且配置为 true");
+                if (w.MissedCheckCheckedForTest || w.MissedCheckOptionForTest)
+                    throw new Exception("漏译校验复选框默认应未勾选且配置为 false");
+
+                w.ToggleTwoStageForTest(false);
+                if (w.TwoStageOptionForTest) throw new Exception("取消两阶段管线后配置未变为 false");
+                w.ToggleTwoStageForTest(true);
+                if (!w.TwoStageOptionForTest) throw new Exception("勾选两阶段管线后配置未变为 true");
+                w.ToggleMissedCheckForTest(true);
+                if (!w.MissedCheckOptionForTest) throw new Exception("勾选漏译校验后配置未变为 true");
+                w.ToggleMissedCheckForTest(false);
+                if (w.MissedCheckOptionForTest) throw new Exception("取消漏译校验后配置未变为 false");
+                w.Close();
+
+                var c = new AppSettings();
+                c.Api.Provider = TranslationProviders.Custom;
+                var p = new CustomApiProfile { BaseUrl = "https://example.invalid/v1", Model = "mock-vision" };
+                c.Api.CustomApis.Add(p);
+                c.Api.CustomApiId = p.Id;
+                c.Normalize();
+                var wc = new SettingsWindow(c, _ => { });
+                if (!wc.CustomAdvancedPresentForTest || !wc.CustomTwoStageInsideCustomAdvancedForTest)
+                    throw new Exception("自定义接口两阶段管线应位于自定义接口高级参数内");
+                if (wc.CustomTwoStageCheckedForTest || wc.CustomTwoStageOptionForTest)
+                    throw new Exception("自定义接口两阶段管线默认应关闭");
+                wc.ToggleCustomTwoStageForTest(true);
+                if (!wc.CustomTwoStageOptionForTest)
+                    throw new Exception("勾选自定义接口两阶段管线后配置未变为 true");
+                wc.ToggleCustomTwoStageForTest(false);
+                if (wc.CustomTwoStageOptionForTest)
+                    throw new Exception("取消自定义接口两阶段管线后配置未变为 false");
+                wc.Close();
+            }
+            finally
+            {
+                Loc.SetLanguage(Loc.Chinese);
+            }
+        });
+
         Step("设置页新增接口不覆盖已保存接口 / 所有保存路径校验 HTTPS", () =>
         {
             try
@@ -1526,6 +1578,47 @@ internal static class SelfTest
 
         if (headless)
         {
+            log.AppendLine("[SKIP] F8 叠加层状态提示（headless 模式）");
+        }
+        else
+        Step("F8 叠加层右下角状态提示（请求中 / 识图中 / 翻译中）", () =>
+        {
+            var s = new AppSettings();
+            s.Normalize();
+            var content = new OverlayContent();
+            content.Width = 600;
+            content.Height = 260;
+            content.ApplyStyle(s.Overlay, 600);
+            content.SetText(Loc.T("识别中…", "Recognizing…"), Loc.T("请求中", "Requesting"));
+            if (content.StatusHorizontalForTest != HorizontalAlignment.Right ||
+                content.StatusVerticalForTest != VerticalAlignment.Bottom)
+                throw new Exception("F8 状态栏应位于右下角");
+            if (content.StatusForTest != Loc.T("请求中", "Requesting"))
+                throw new Exception("初始状态应显示“请求中”: " + content.StatusForTest);
+
+            content.SetStatus(Loc.T("识图中", "Recognizing image"));
+            if (content.StatusForTest != Loc.T("识图中", "Recognizing image"))
+                throw new Exception("识图阶段状态未更新");
+            content.SetStatus(Loc.T("翻译中", "Translating"));
+            if (content.StatusForTest != Loc.T("翻译中", "Translating"))
+                throw new Exception("翻译阶段状态未更新");
+
+            // 保留一张“识图中”的离屏渲染图，供人工核对右下角状态样式
+            content.SetStatus(Loc.T("识图中", "Recognizing image"));
+            content.Measure(new Size(600, 260));
+            content.Arrange(new Rect(0, 0, 600, 260));
+            content.UpdateLayout();
+            var rtb = new RenderTargetBitmap(600, 260, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(content);
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(rtb));
+            using var ms = new MemoryStream();
+            enc.Save(ms);
+            File.WriteAllBytes(Path.Combine(outDir, "overlay-status.png"), ms.ToArray());
+        });
+
+        if (headless)
+        {
             log.AppendLine("[SKIP] 叠加层捕获排除标记（headless 模式）");
         }
         else
@@ -1802,6 +1895,145 @@ internal static class SelfTest
             if (!Prompts.TextInstruction(ru).Contains("俄语")) throw new Exception("俄文目标语言未写入 F9 指令");
             File.WriteAllText(Path.Combine(outDir, "prompt.ru.txt"),
                 "== 画面翻译 ==\n" + Prompts.System(ru) + "\n\n== F9 输入翻译 ==\n" + Prompts.TextSystem(ru));
+        });
+
+        Step("两阶段管线与漏译校验开关：默认值、旧配置与往返", () =>
+        {
+            var s = new AppSettings();
+            s.Normalize();
+            if (!s.Api.TwoStagePipeline) throw new Exception("DeepSeek 两阶段管线默认应开启");
+            if (s.Api.MissedTranslationCheck) throw new Exception("漏译校验默认应关闭");
+
+            // 2.2.4 旧配置没有这两个字段：DeepSeek 仍应回落到“两阶段开、漏译校验关”
+            var legacy = SettingsStore.Deserialize("{\"api\":{\"provider\":\"deepseek\"}}");
+            if (legacy == null || !legacy.Api.TwoStagePipeline || legacy.Api.MissedTranslationCheck)
+                throw new Exception("旧配置新增字段的默认值异常");
+
+            // 自定义接口默认关闭两阶段；显式开启后往返保留
+            var c = new AppSettings();
+            c.Api.Provider = TranslationProviders.Custom;
+            var p = new CustomApiProfile { BaseUrl = "https://example.invalid/v1", Model = "mock-vision" };
+            c.Api.CustomApis.Add(p);
+            c.Api.CustomApiId = p.Id;
+            c.Normalize();
+            if (p.TwoStagePipeline) throw new Exception("自定义接口两阶段管线默认应关闭");
+            var backDefault = SettingsStore.Deserialize(JsonSerializer.Serialize(c, AppSettings.JsonOpts));
+            if (backDefault?.Api.CurrentCustomApi == null || backDefault.Api.CurrentCustomApi.TwoStagePipeline)
+                throw new Exception("自定义接口两阶段管线默认值往返异常");
+
+            p.TwoStagePipeline = true;
+            c.Api.TwoStagePipeline = false;
+            c.Api.MissedTranslationCheck = true;
+            var back = SettingsStore.Deserialize(JsonSerializer.Serialize(c, AppSettings.JsonOpts));
+            if (back?.Api.CurrentCustomApi?.TwoStagePipeline != true ||
+                back.Api.TwoStagePipeline || !back.Api.MissedTranslationCheck)
+                throw new Exception("两阶段管线 / 漏译校验开关往返异常");
+            if (!p.Clone().TwoStagePipeline) throw new Exception("自定义接口 Clone 未保留两阶段管线开关");
+        });
+
+        Step("AI 画面翻译两阶段提示词（识别 → 纯文本翻译）", () =>
+        {
+            var rec = Prompts.RecognizeSystem();
+            if (!rec.Contains("不做翻译") || !rec.Contains("禁止翻译") || !rec.Contains("照抄外语") ||
+                !rec.Contains("(无文字)") || !rec.Contains("没有出现的文字一律不得输出"))
+                throw new Exception("识别提示词缺少原文语言 / 无文字 / 防编造规则");
+            if (rec.Contains("翻译成") || rec.Contains("目标语言"))
+                throw new Exception("识别提示词不应要求翻译");
+
+            foreach (var mode in new[] { "translated", "bilingual" })
+            {
+                var t = new AppSettings();
+                t.Prompt.OutputMode = mode;
+                t.Normalize();
+                var sys = Prompts.ScreenTextSystem(t);
+                if (!sys.Contains("翻译成中文（简体）") || !sys.Contains("就必须翻译成中文（简体）") ||
+                    !sys.Contains("不得原样照抄") || !sys.Contains("原文中没有的词句"))
+                    throw new Exception(mode + " 翻译阶段提示词缺少漏译 / 防编造规则");
+                if (!sys.Contains("一行原文对应一行译文") || !sys.Contains("只输出译文"))
+                    throw new Exception(mode + " 翻译阶段提示词缺少逐行格式规则");
+                if (sys.Contains("识别这张游戏截图") || sys.Contains("识别图片中"))
+                    throw new Exception(mode + " 翻译阶段不应再要求看图片识别");
+                if (sys.Contains("原文 ⇢ 译文"))
+                    throw new Exception(mode + " 双语由程序拼接，模型阶段不应要求输出箭头");
+                var instruction = Prompts.ScreenTranslateInstruction(t, 3);
+                if (!instruction.Contains("共 3 行") || !instruction.Contains("恰好输出 3 行"))
+                    throw new Exception(mode + " 批量译文指令行数异常");
+            }
+
+            // 术语表、附加要求仍进入翻译阶段；识别阶段不带它们
+            var g = new AppSettings();
+            g.Normalize();
+            g.Glossary.Add(new GlossaryEntry { Term = "fob", Meaning = "前进作战基地" });
+            g.Prompt.ExtraInstruction = "保留频道标签";
+            var gsys = Prompts.ScreenTextSystem(g);
+            if (!gsys.Contains("fob = 前进作战基地") || !gsys.Contains("保留频道标签"))
+                throw new Exception("翻译阶段未带入术语表或附加要求");
+            if (Prompts.RecognizeSystem().Contains("fob = 前进作战基地"))
+                throw new Exception("识别阶段不应带入术语表");
+
+            // 自定义系统提示词仍整段覆盖翻译阶段，并走旧版单次视觉调用
+            var custom = new AppSettings();
+            custom.Prompt.SystemPrompt = "只输出我的自定义内容。";
+            custom.Normalize();
+            var cdoc = PromptBuilder.BuildScreenText(custom);
+            if (!cdoc.IsCustomOverride || cdoc.Text != "只输出我的自定义内容。")
+                throw new Exception("翻译阶段自定义提示词覆盖异常");
+            if (!Prompts.RecognizeSystem().Contains("不做翻译"))
+                throw new Exception("识别提示词不应被自定义系统提示词覆盖");
+
+            File.WriteAllText(Path.Combine(outDir, "prompt.screen-recognize.txt"), rec);
+            File.WriteAllText(Path.Combine(outDir, "prompt.screen-translate.txt"), Prompts.ScreenTextSystem(new AppSettings()));
+        });
+
+        Step("识别原文清理、无文字判定与译文行解析", () =>
+        {
+            if (!ScreenTextPipeline.IsNoText("(无文字)") || !ScreenTextPipeline.IsNoText("（无文字）") ||
+                !ScreenTextPipeline.IsNoText("  \n (无文字) \n") || !ScreenTextPipeline.IsNoText("") ||
+                !ScreenTextPipeline.IsNoText("  "))
+                throw new Exception("无文字判定漏判");
+            if (ScreenTextPipeline.IsNoText("[队伍] a: hi") ||
+                ScreenTextPipeline.IsNoText("（无文字）\n[队伍] a: hi"))
+                throw new Exception("无文字判定误判");
+
+            var lines = ScreenTextPipeline.SourceLines("```text\n[队伍] a: hi\n\n[全部] b: 안녕하세요\n```");
+            if (lines.Length != 2 || lines[0] != "[队伍] a: hi" || lines[1] != "[全部] b: 안녕하세요")
+                throw new Exception("识别原文清理 / 拆行异常: " + string.Join("|", lines));
+
+            var tr = ScreenTextPipeline.TranslationLines("1. 你好\n2. 再见");
+            if (tr.Length != 2 || tr[0] != "你好" || tr[1] != "再见")
+                throw new Exception("译文编号清理异常: " + string.Join("|", tr));
+
+            if (ScreenTextPipeline.StripEchoedSource("[队伍] a: hi ⇢ [队伍] a: 嗨", "[队伍] a: hi") != "[队伍] a: 嗨")
+                throw new Exception("回显原文未去除");
+
+            var bi = ScreenTextPipeline.BuildBilingual(new[] { "a: hi", "b: yo" }, new[] { "a: 嗨", "b: 哟" });
+            if (bi != "a: hi ⇢ a: 嗨\nb: yo ⇢ b: 哟") throw new Exception("双语拼接异常: " + bi);
+            if (ScreenTextPipeline.BuildBilingual(new[] { "a" }, new[] { "甲", "乙" }) != null)
+                throw new Exception("行数不一致时双语拼接应返回 null");
+        });
+
+        Step("外语漏译检测（照抄、混入外语、允许保留的缩写）", () =>
+        {
+            if (!ScreenTextPipeline.LooksUntranslated("[队伍] 24DADDY: stupid", "[队伍] 24DADDY: stupid", "zh"))
+                throw new Exception("整行照抄外语未识别为漏译");
+            if (ScreenTextPipeline.LooksUntranslated("[队伍] 24DADDY: stupid", "[队伍] 24DADDY: 愚蠢", "zh"))
+                throw new Exception("已翻译行被误判为漏译");
+            if (!ScreenTextPipeline.LooksUntranslated("[全部] 마법바지: 안녕", "[全部] 마법바지: 안녕", "zh"))
+                throw new Exception("韩语行照抄未识别为漏译");
+            if (!ScreenTextPipeline.LooksUntranslated("[全部] x: 好的 stupid", "[全部] x: 好的 stupid", "zh"))
+                throw new Exception("中文夹外语未识别为漏译");
+            if (ScreenTextPipeline.LooksUntranslated("[全部] [한국화약] eagle: 干嘛去那", "[全部] [한국화약] eagle: 干嘛去那", "zh"))
+                throw new Exception("玩家名 / 频道标签不应算漏译");
+            if (ScreenTextPipeline.LooksUntranslated("[队伍] a: gg wp", "[队伍] a: gg wp", "zh"))
+                throw new Exception("通用缩写不应算漏译");
+            if (ScreenTextPipeline.LooksUntranslated("[队伍] a: 收到", "[队伍] a: 收到", "zh"))
+                throw new Exception("原文已是目标语言不应算漏译");
+            if (!ScreenTextPipeline.LooksUntranslated("[队伍] a: 你好", "[队伍] a: 你好", "en"))
+                throw new Exception("中文未翻成英文未识别为漏译");
+            if (!ScreenTextPipeline.LooksUntranslated("[队伍] a: fob is ready", "[队伍] a: fob is ready", "ko"))
+                throw new Exception("英文未翻成韩文未识别为漏译");
+            if (!ScreenTextPipeline.LooksUntranslated("[队伍] a: 你好", "[队伍] a: hello", "ko"))
+                throw new Exception("中文未翻成韩文未识别为漏译");
         });
 
         Step("PromptBuilder 片段组合、反胡说约束与 F9 语言预设", () =>

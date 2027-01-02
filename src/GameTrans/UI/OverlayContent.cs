@@ -150,4 +150,9 @@ public sealed class OverlayContent : Border
     {
         _status.Text = status ?? "";
     }
+
+    internal string TextForTest => _text.Text;
+    internal string StatusForTest => _status.Text;
+    internal HorizontalAlignment StatusHorizontalForTest => _status.HorizontalAlignment;
+    internal VerticalAlignment StatusVerticalForTest => _status.VerticalAlignment;
 }

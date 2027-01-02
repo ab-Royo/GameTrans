@@ -133,7 +133,8 @@ public sealed class FreeTranslateClient
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
 
     /// <summary>F8 画面翻译：OCR 认字 → 免费文本翻译。输出模式与 DeepSeek 模式保持一致。</summary>
-    public async Task<TranslationResult> TranslateImageAsync(byte[] png, AppSettings s, CancellationToken ct)
+    public async Task<TranslationResult> TranslateImageAsync(byte[] png, AppSettings s, CancellationToken ct,
+        IProgress<string>? progress = null)
     {
         var sw = Stopwatch.StartNew();
         if (png is null || png.Length == 0)
@@ -142,6 +143,7 @@ public sealed class FreeTranslateClient
         string ocrText;
         try
         {
+            progress?.Report(Loc.T("识图中", "Recognizing image"));
             ocrText = await OcrAsync(png, s.Prompt.SourceLanguage, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -169,6 +171,7 @@ public sealed class FreeTranslateClient
         if (s.Prompt.OutputMode == "ocr")
             return new TranslationResult(true, ocrText.Trim(), null, sw.ElapsedMilliseconds, 200);
 
+        progress?.Report(Loc.T("翻译中", "Translating"));
         if (s.Prompt.OutputMode == "bilingual")
         {
             var lines = ocrText.Split('\n')

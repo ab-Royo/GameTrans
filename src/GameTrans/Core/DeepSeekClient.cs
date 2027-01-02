@@ -8,7 +8,8 @@ using System.Text.Json.Nodes;
 
 namespace GameTrans.Core;
 
-public sealed record TranslationResult(bool Ok, string Text, string? Error, long ElapsedMs, int StatusCode)
+public sealed record TranslationResult(bool Ok, string Text, string? Error, long ElapsedMs, int StatusCode,
+    string? SourceText = null)
 {
     public static TranslationResult Fail(string error, long ms = 0, int status = 0) =>
         new(false, "", error, ms, status);
@@ -36,29 +37,101 @@ public sealed class DeepSeekClient
     };
 
     public async Task<TranslationResult> TranslateImageAsync(byte[] png, AppSettings s, string apiKey,
-        CancellationToken ct)
+        CancellationToken ct, IProgress<string>? progress = null)
     {
         if (TranslationProviders.IsFree(s.Api.Provider))
-            return await _free.TranslateImageAsync(png, s, ct).ConfigureAwait(false);
+            return await _free.TranslateImageAsync(png, s, ct, progress).ConfigureAwait(false);
 
         if (png is null || png.Length == 0) return TranslationResult.Fail(Loc.T("截图为空", "Screenshot is empty"));
         var target = ResolveTarget(s, apiKey, out var error);
         if (target == null) return TranslationResult.Fail(error!);
 
+        // 两阶段管线开关：DeepSeek 默认开启；自定义接口默认关闭（各自在高级参数里可改）。
+        // 自定义系统提示词是整段覆盖：始终保留旧版单次视觉调用，由用户提示词决定输出形式。
+        bool twoStage = target.IsCustom
+            ? s.Api.CurrentCustomApi?.TwoStagePipeline == true
+            : s.Api.TwoStagePipeline;
+        if (!string.IsNullOrWhiteSpace(s.Prompt.SystemPrompt) || !twoStage)
+        {
+            progress?.Report(Loc.T("请求中", "Requesting"));
+            return await TranslateImageDirectAsync(png, s, target, ct).ConfigureAwait(false);
+        }
+
+        var sw = Stopwatch.StartNew();
+        var mode = s.Prompt.OutputMode;
+
+        // 第一阶段：只识别并转写画面里真实存在的文字，不要求翻译，模型没有“编台词”的任务动机。
+        progress?.Report(Loc.T("识图中", "Recognizing image"));
+        var recognize = await SendAsync(s, target, Prompts.RecognizeSystem(),
+            BuildImageContent(png, target, Prompts.RecognizeInstruction()), isImage: true, ct)
+            .ConfigureAwait(false);
+        if (!recognize.Ok)
+            return recognize with { ElapsedMs = sw.ElapsedMilliseconds };
+
+        var sourceLines = ScreenTextPipeline.SourceLines(recognize.Text);
+        if (sourceLines.Length == 0)
+            return new TranslationResult(true, Loc.T("未识别到文字", "No readable text found"), null,
+                sw.ElapsedMilliseconds, recognize.StatusCode, ScreenTextPipeline.NoTextToken);
+
+        var sourceText = string.Join("\n", sourceLines);
+        if (mode == "ocr")
+            return new TranslationResult(true, sourceText, null, sw.ElapsedMilliseconds, recognize.StatusCode, sourceText);
+
+        // 第二阶段：只把识别出的原文文本交给模型翻译，不再附带图片，杜绝凭空补行。
+        progress?.Report(Loc.T("翻译中", "Translating"));
+        bool missedCheck = !target.IsCustom && s.Api.MissedTranslationCheck;
+        var translation = await TranslateRecognizedTextAsync(sourceText, sourceLines, s, target, ct, progress,
+                missedCheck)
+            .ConfigureAwait(false);
+        if (!translation.Ok)
+            return TranslationResult.Fail(translation.Error ?? Loc.T("翻译失败", "Translation failed"),
+                sw.ElapsedMilliseconds, translation.StatusCode) with { SourceText = sourceText };
+
+        string finalText;
+        if (mode == "bilingual")
+            finalText = ScreenTextPipeline.BuildBilingual(sourceLines, translation.Lines!) ?? translation.Text;
+        else
+            finalText = translation.Lines is { Length: > 0 } ? string.Join("\n", translation.Lines) : translation.Text;
+
+        return new TranslationResult(true, finalText, null, sw.ElapsedMilliseconds, translation.StatusCode,
+            sourceText);
+    }
+
+    /// <summary>旧版单次视觉调用：仅在用户整段覆盖了自定义系统提示词时使用。</summary>
+    private async Task<TranslationResult> TranslateImageDirectAsync(byte[] png, AppSettings s, AiTarget target,
+        CancellationToken ct)
+    {
+        var content = BuildImageContent(png, target, Prompts.ImageInstruction(s));
+        return await SendAsync(s, target, Prompts.System(s), content, isImage: true, ct)
+            .ConfigureAwait(false);
+    }
+
+    private static object[] BuildImageContent(byte[] png, AiTarget target, string instruction)
+    {
         var b64 = Convert.ToBase64String(png);
         var imageUrl = new Dictionary<string, object?>
         {
             ["url"] = "data:image/png;base64," + b64,
         };
-        // 自定义接口对 detail 字段支持不一：auto 时省略，明确选了档位才发送。
-        if (!target.IsCustom || target.ScreenshotDetail != "auto")
+
+        if (!target.IsCustom)
+        {
+            // DeepSeek 画面识别默认 auto：F8 选区常见宽扁聊天条（如 940x160），auto 容易降采样，
+            // 小字看不清就会漏译或乱猜；识别阶段按 high 发送以保留文字细节。
+            imageUrl["detail"] = target.ScreenshotDetail == "auto" ? "high" : target.ScreenshotDetail;
+        }
+        else if (target.ScreenshotDetail != "auto")
+        {
+            // 自定义接口对 detail 字段支持不一：auto 时省略，明确选了档位才发送。
             imageUrl["detail"] = target.ScreenshotDetail;
-        var content = new object[]
+        }
+
+        return new object[]
         {
             new Dictionary<string, object?>
             {
                 ["type"] = "text",
-                ["text"] = Prompts.ImageInstruction(s),
+                ["text"] = instruction,
             },
             new Dictionary<string, object?>
             {
@@ -66,9 +139,6 @@ public sealed class DeepSeekClient
                 ["image_url"] = imageUrl,
             },
         };
-
-        return await SendAsync(s, target, Prompts.System(s), content, isImage: true, ct)
-            .ConfigureAwait(false);
     }
 
     public async Task<TranslationResult> TranslateTextAsync(string text, AppSettings s, string apiKey,
@@ -189,6 +259,112 @@ public sealed class DeepSeekClient
             profile.MaxTokens, profile.Temperature, profile.TimeoutSeconds, profile.ScreenshotDetail,
             profile.EnableThinking);
     }
+
+    private sealed record TextStageResult(bool Ok, string Text, string? Error, int StatusCode, string[]? Lines);
+
+    /// <summary>
+    /// 第二阶段：只翻译识别出的原文文本。批量请求要求逐行一一对应；行数不一致时回退逐行翻译；
+    /// 对仍然照抄外语的行补译一次，解决“有外语不翻译”。
+    /// </summary>
+    private async Task<TextStageResult> TranslateRecognizedTextAsync(string sourceText, string[] sourceLines,
+        AppSettings s, AiTarget target, CancellationToken ct, IProgress<string>? progress, bool missedCheck)
+    {
+        var system = Prompts.ScreenTextSystem(s);
+        var instruction = Prompts.ScreenTranslateInstruction(s, sourceLines.Length);
+        var batch = await SendAsync(s, target, system,
+                new object[] { TextBlock(instruction + "\n\n" + sourceText) }, isImage: false, ct)
+            .ConfigureAwait(false);
+        if (!batch.Ok)
+            return new TextStageResult(false, "", batch.Error, batch.StatusCode, null);
+
+        var lines = ScreenTextPipeline.TranslationLines(batch.Text);
+        if (lines.Length == sourceLines.Length)
+        {
+            for (int i = 0; i < lines.Length; i++)
+                lines[i] = ScreenTextPipeline.StripEchoedSource(lines[i], sourceLines[i]);
+
+            // 漏译校验默认关闭：只有明确开启时才逐行检测并补译，避免额外请求与延迟。
+            if (missedCheck)
+            {
+                var missed = Enumerable.Range(0, sourceLines.Length)
+                    .Where(i => ScreenTextPipeline.LooksUntranslated(sourceLines[i], lines[i], s.Prompt.TargetLanguage))
+                    .ToArray();
+                if (missed.Length > 0)
+                {
+                    progress?.Report(Loc.T("翻译中", "Translating"));
+                    await RetranslateLinesAsync(sourceLines, lines, missed, s, target, ct).ConfigureAwait(false);
+                }
+            }
+
+            return new TextStageResult(true, string.Join("\n", lines), null, batch.StatusCode, lines);
+        }
+
+        // 行数不一致：无法与原文一一对应，逐行翻译（最多 4 路并行）保证不丢行、不改行序。
+        progress?.Report(Loc.T("翻译中", "Translating"));
+        var perLine = new string[sourceLines.Length];
+        var errors = new List<string>();
+        using (var gate = new SemaphoreSlim(4))
+        {
+            var tasks = Enumerable.Range(0, sourceLines.Length).Select(async i =>
+            {
+                await gate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    var one = await TranslateLineAsync(sourceLines[i], strict: false, s, target, ct)
+                        .ConfigureAwait(false);
+                    if (!one.Ok)
+                    {
+                        lock (errors) errors.Add(one.Error ?? Loc.T("翻译失败", "Translation failed"));
+                        return;
+                    }
+
+                    perLine[i] = ScreenTextPipeline.StripEchoedSource(one.Text, sourceLines[i]);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }).ToArray();
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+
+        if (errors.Count > 0)
+            return new TextStageResult(false, "", errors[0], batch.StatusCode, null);
+        return new TextStageResult(true, string.Join("\n", perLine), null, batch.StatusCode, perLine);
+    }
+
+    /// <summary>对仍照抄外语的行做一次单行补译；补译失败时保留已有译文。</summary>
+    private async Task RetranslateLinesAsync(string[] sourceLines, string[] lines, int[] indexes,
+        AppSettings s, AiTarget target, CancellationToken ct)
+    {
+        using var gate = new SemaphoreSlim(4);
+        await Task.WhenAll(indexes.Select(async i =>
+        {
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var one = await TranslateLineAsync(sourceLines[i], strict: true, s, target, ct).ConfigureAwait(false);
+                if (!one.Ok) return;
+                var t = ScreenTextPipeline.StripEchoedSource(one.Text, sourceLines[i]);
+                if (t.Length > 0) lines[i] = t;
+            }
+            finally
+            {
+                gate.Release();
+            }
+        })).ConfigureAwait(false);
+    }
+
+    private async Task<TranslationResult> TranslateLineAsync(string line, bool strict, AppSettings s, AiTarget target,
+        CancellationToken ct)
+    {
+        var content = new object[] { TextBlock(Prompts.ScreenTranslateLineInstruction(s, line, strict)) };
+        return await SendAsync(s, target, Prompts.ScreenTextSystem(s), content, isImage: false, ct)
+            .ConfigureAwait(false);
+    }
+
+    private static Dictionary<string, object?> TextBlock(string text) =>
+        new() { ["type"] = "text", ["text"] = text };
 
     private async Task<TranslationResult> SendAsync(AppSettings s, AiTarget target, string systemPrompt,
         object[] userContent, bool isImage, CancellationToken outerCt)

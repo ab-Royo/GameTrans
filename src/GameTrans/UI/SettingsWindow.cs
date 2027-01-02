@@ -36,6 +36,7 @@ public sealed class SettingsWindow : Window
     private TextBox? _customTimeoutBox;
     private DropDown? _customScreenshotDetailDrop;
     private CheckBox? _customThinkingCheck;
+    private CheckBox? _customTwoStageCheck;
     private TextBlock? _customTestLabel;
     private ScrollViewer? _scroll;
     private TextBox? _baseUrlBox;
@@ -43,6 +44,8 @@ public sealed class SettingsWindow : Window
     private Border? _simulateWarning;
     private CheckBox? _thinkingCheck;
     private TextBlock? _thinkingHint;
+    private CheckBox? _twoStageCheck;
+    private CheckBox? _missedCheck;
     private FoldPanel? _apiAdvanced;
     private FoldPanel? _promptAdvanced;
     private DropDown? _screenshotDetailDrop;
@@ -388,9 +391,24 @@ public sealed class SettingsWindow : Window
             12, Theme.Sub);
         _thinkingHint = thinkingHint;
 
+        var twoStage = Theme.Chk(Loc.T("两阶段管线", "Two-stage pipeline"), _s.Api.TwoStagePipeline,
+            v => _s.Api.TwoStagePipeline = v);
+        _twoStageCheck = twoStage;
+        var twoStageHint = Theme.L(Loc.T(
+            "默认开启：先只识别画面文字，再把识别原文作为纯文本逐行翻译，避免凭空补台词或保留外语行；关闭后恢复单次视觉请求（看图并直接翻译）。",
+            "On by default: transcribe on-screen text first, then translate that text line by line, avoiding invented lines and untranslated foreign text. Off restores the single-shot vision request."),
+            12, Theme.Sub);
+        var missed = Theme.Chk(Loc.T("漏译校验", "Missed-translation check"), _s.Api.MissedTranslationCheck,
+            v => _s.Api.MissedTranslationCheck = v);
+        _missedCheck = missed;
+        var missedHint = Theme.L(Loc.T(
+            "默认关闭：开启后逐行检查译文，仍照抄外语的行会补译一次；会增加请求次数和耗时，仅在开启两阶段管线时生效。",
+            "Off by default: when on, checks each translated line and retranslates lines that still copy foreign text; adds requests and latency and only applies with the two-stage pipeline."),
+            12, Theme.Sub);
+
         var detailHint = Theme.L(Loc.T(
-            "默认 auto（当前等同 original）；high / original 保留原图像素；low 缩放至 512×512，小字号文本可能损失细节。",
-            "Default auto (currently equivalent to original); high / original keeps the original pixels; low downscales to 512×512 and may lose small text."),
+            "默认 auto：DeepSeek 的 F8 视觉请求按 high 发送；high / original 保留原图像素；low 缩放至 512×512，小字号文本可能损失细节。",
+            "Default auto: DeepSeek F8 vision requests are sent as high; high / original keeps the original pixels; low downscales to 512×512 and may lose small text."),
             12, Theme.Sub);
 
         var advancedContent = SettingsColumn(
@@ -398,6 +416,8 @@ public sealed class SettingsWindow : Window
                 Theme.L("temperature", 12, Theme.Sub), temp,
                 Theme.L(Loc.T("超时(秒)", "Timeout (s)"), 12, Theme.Sub), timeout), LabelW)),
             Setting(Theme.Field(Loc.T("截图细节", "Image detail"), detail, LabelW), detailHint),
+            Setting(twoStage, twoStageHint),
+            Setting(missed, missedHint),
             Setting(thinking, thinkingHint));
         var apiAdvanced = new FoldPanel(Loc.T("高级参数", "Advanced"), advancedContent)
         {
@@ -654,8 +674,8 @@ public sealed class SettingsWindow : Window
             }, 150);
         _customScreenshotDetailDrop = customDetail;
         var customDetailHint = Theme.L(Loc.T(
-            "默认 auto（当前等同 original）；high / original 保留原图像素；low 缩放至 512×512，小字号文本可能损失细节。",
-            "Default auto (currently equivalent to original); high / original keeps the original pixels; low downscales to 512×512 and may lose small text."),
+            "默认 auto（自定义接口不发送 detail）；high / original 保留原图像素；low 缩放至 512×512，小字号文本可能损失细节。",
+            "Default auto (custom APIs omit detail); high / original keeps the original pixels; low downscales to 512×512 and may lose small text."),
             12, Theme.Sub);
         var customThinking = Theme.Chk(Loc.T("打开思考", "Enable thinking"), false, v =>
         {
@@ -667,11 +687,22 @@ public sealed class SettingsWindow : Window
             "仅对支持 reasoning_effort 的模型生效；不支持的接口请保持关闭，否则可能返回参数错误。",
             "Only models that support reasoning_effort honor this; keep it off for APIs that do not, or they may reject the request."),
             12, Theme.Sub);
+        var customTwoStage = Theme.Chk(Loc.T("两阶段管线", "Two-stage pipeline"), false, v =>
+        {
+            if (_refreshingCustom || EditingCustom == null) return;
+            EditingCustom.TwoStagePipeline = v;
+        });
+        _customTwoStageCheck = customTwoStage;
+        var customTwoStageHint = Theme.L(Loc.T(
+            "默认关闭：开启后先只识别画面文字，再把识别原文作为纯文本逐行翻译，可减少凭空翻译与外语漏译；关闭时用单次视觉请求（看图并直接翻译）。",
+            "Off by default: when on, transcribes on-screen text first and then translates that text line by line, reducing invented lines and untranslated foreign text. Off uses the single-shot vision request."),
+            12, Theme.Sub);
         var customAdvancedContent = SettingsColumn(
             Setting(Theme.Field("max_tokens", Theme.Row(10, customMaxTokens,
                 Theme.L("temperature", 12, Theme.Sub), customTemp,
                 Theme.L(Loc.T("超时(秒)", "Timeout (s)"), 12, Theme.Sub), customTimeout), LabelW)),
             Setting(Theme.Field(Loc.T("截图细节", "Image detail"), customDetail, LabelW), customDetailHint),
+            Setting(customTwoStage, customTwoStageHint),
             Setting(customThinking, customThinkingHint));
         var customAdvanced = new FoldPanel(Loc.T("高级参数", "Advanced"), customAdvancedContent);
         _customAdvanced = customAdvanced;
@@ -797,6 +828,12 @@ public sealed class SettingsWindow : Window
             {
                 _customThinkingCheck.IsChecked = profile?.EnableThinking == true;
                 _customThinkingCheck.IsEnabled = profile != null;
+            }
+
+            if (_customTwoStageCheck != null)
+            {
+                _customTwoStageCheck.IsChecked = profile?.TwoStagePipeline == true;
+                _customTwoStageCheck.IsEnabled = profile != null;
             }
         }
         finally
@@ -1001,6 +1038,35 @@ public sealed class SettingsWindow : Window
     internal void ToggleThinkingForTest(bool on)
     {
         if (_thinkingCheck != null) _thinkingCheck.IsChecked = on;
+    }
+
+    internal bool TwoStageCheckedForTest => _twoStageCheck?.IsChecked == true;
+    internal bool TwoStageOptionForTest => _s.Api.TwoStagePipeline;
+    internal bool MissedCheckCheckedForTest => _missedCheck?.IsChecked == true;
+    internal bool MissedCheckOptionForTest => _s.Api.MissedTranslationCheck;
+
+    internal void ToggleTwoStageForTest(bool on)
+    {
+        if (_twoStageCheck != null) _twoStageCheck.IsChecked = on;
+    }
+
+    internal void ToggleMissedCheckForTest(bool on)
+    {
+        if (_missedCheck != null) _missedCheck.IsChecked = on;
+    }
+
+    internal bool TwoStageInsideApiAdvancedForTest => IsInsideAdvanced(_twoStageCheck);
+    internal bool MissedCheckInsideApiAdvancedForTest => IsInsideAdvanced(_missedCheck);
+
+    private bool IsInsideAdvanced(DependencyObject? node)
+    {
+        while (node != null)
+        {
+            if (ReferenceEquals(node, _apiAdvanced)) return true;
+            node = node is FrameworkElement fe ? fe.Parent : null;
+        }
+
+        return false;
     }
 
     internal bool ApiAdvancedExpandedForTest => _apiAdvanced?.IsExpanded == true;
@@ -1368,6 +1434,29 @@ public sealed class SettingsWindow : Window
     internal string CustomAdvancedValueForTest => EditingCustom == null
         ? ""
         : $"{EditingCustom.MaxTokens}|{EditingCustom.Temperature:0.##}|{EditingCustom.TimeoutSeconds}|{EditingCustom.ScreenshotDetail}|{EditingCustom.EnableThinking}";
+
+    internal bool CustomTwoStageCheckedForTest => _customTwoStageCheck?.IsChecked == true;
+    internal bool CustomTwoStageOptionForTest => EditingCustom?.TwoStagePipeline == true;
+
+    internal void ToggleCustomTwoStageForTest(bool on)
+    {
+        if (_customTwoStageCheck != null) _customTwoStageCheck.IsChecked = on;
+    }
+
+    internal bool CustomTwoStageInsideCustomAdvancedForTest
+    {
+        get
+        {
+            DependencyObject? node = _customTwoStageCheck;
+            while (node != null)
+            {
+                if (ReferenceEquals(node, _customAdvanced)) return true;
+                node = node is FrameworkElement fe ? fe.Parent : null;
+            }
+
+            return false;
+        }
+    }
 
     internal bool InputStyleEnabledForTest => _inputStyleDrop?.IsEnabled == true;
 

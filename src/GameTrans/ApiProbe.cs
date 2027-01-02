@@ -49,6 +49,7 @@ public static class ApiProbe
     /// <summary>命令行：用真实图片跑一次视觉翻译，验证端到端。</summary>
     public static int RunVision(string[] args)
     {
+        Console.OutputEncoding = Encoding.UTF8;
         var key = args.Length > 1 && !args[1].StartsWith("--") ? args[1] : "";
         var png = args.Length > 2 && !args[2].StartsWith("--") ? args[2] : "";
         if (!File.Exists(png))
@@ -63,7 +64,8 @@ public static class ApiProbe
 
         var bytes = File.ReadAllBytes(png);
         var client = new DeepSeekClient();
-        var r = client.TranslateImageAsync(bytes, settings, key, CancellationToken.None)
+        var progress = new InlineProgress(msg => Console.WriteLine(Loc.T("状态: ", "Status: ") + msg));
+        var r = client.TranslateImageAsync(bytes, settings, key, CancellationToken.None, progress)
             .GetAwaiter().GetResult();
 
         var head = r.Ok
@@ -72,16 +74,31 @@ public static class ApiProbe
             : Loc.F("视觉翻译失败 {0}ms status={1} 错误={2}", "Vision translation failed {0}ms status={1} error={2}",
                 r.ElapsedMs, r.StatusCode, r.Error);
 
-        Log.Info(head + (r.Ok ? "\n输出: " + r.Text : ""));
+        Log.Info(head + (r.Ok
+            ? (string.IsNullOrWhiteSpace(r.SourceText) ? "" : "\n识别原文: " + r.SourceText) + "\n输出: " + r.Text
+            : ""));
         Console.WriteLine(head);
         if (r.Ok)
         {
             Console.OutputEncoding = Encoding.UTF8;
+            if (!string.IsNullOrWhiteSpace(r.SourceText))
+            {
+                Console.WriteLine(Loc.T("---------- 识别原文 ----------", "---------- Recognized text ----------"));
+                Console.WriteLine(r.SourceText);
+            }
             Console.WriteLine(Loc.T("---------- 译文 ----------", "---------- Translation ----------"));
             Console.WriteLine(r.Text);
         }
 
         return r.Ok ? 0 : 1;
+    }
+
+    /// <summary>命令行探针用的同步进度接收器：不依赖 UI 同步上下文，按阶段直接打印。</summary>
+    private sealed class InlineProgress : IProgress<string>
+    {
+        private readonly Action<string> _report;
+        public InlineProgress(Action<string> report) => _report = report;
+        public void Report(string value) => _report(value);
     }
 
     /// <summary>命令行：把一段文字按 F9 的方向翻译（默认 中文 → 英文）。</summary>

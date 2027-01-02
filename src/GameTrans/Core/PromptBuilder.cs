@@ -172,6 +172,41 @@ public static class PromptBuilder
         return composer.Build(PromptScope.Screen);
     }
 
+    /// <summary>
+    /// F8 识别阶段提示词：只转写画面文字。不受自定义系统提示词、目标语言与输出模式影响，
+    /// 是“先识别、再翻译”链路的第一阶段。
+    /// </summary>
+    public static PromptDocument BuildScreenRecognize()
+    {
+        var composer = new PromptComposer()
+            .AddRange(PromptFragments.ScreenRecognize());
+        return composer.Build(PromptScope.Screen);
+    }
+
+    /// <summary>
+    /// F8 翻译阶段提示词：只翻译识别阶段得到的原文文本（不带图片），逐行对应，
+    /// 避免模型在“看图 + 翻译”一步里保留外语行或凭空补台词。
+    /// </summary>
+    public static PromptDocument BuildScreenText(AppSettings s)
+    {
+        if (!string.IsNullOrWhiteSpace(s.Prompt.SystemPrompt))
+        {
+            return new PromptComposer()
+                .Add(PromptPart.UserExtra, "screen.custom-system", s.Prompt.SystemPrompt.Trim())
+                .Build(PromptScope.Screen, isCustomOverride: true);
+        }
+
+        var composer = new PromptComposer()
+            .Add(PromptFragments.GameIdentity(s, PromptScope.Screen))
+            .Add(PromptFragments.GameTerms(s, PromptScope.Screen))
+            .AddRange(PromptFragments.ScreenTranslateTask(s))
+            .Add(PromptFragments.ScreenStyle(s))
+            .Add(PromptFragments.AntiHallucination())
+            .Add(PromptFragments.Glossary(s))
+            .Add(PromptFragments.UserExtra(s));
+        return composer.Build(PromptScope.Screen);
+    }
+
     /// <summary>F9 输入翻译提示词：使用当前语言预设，不读取 F8 的自定义系统提示词。</summary>
     public static PromptDocument BuildInput(AppSettings s)
     {

@@ -658,8 +658,10 @@ public sealed class TrayApp : IDisposable
 
         if (ct.IsCancellationRequested) return;
 
-        _overlay.ShowText(region, _settings, Loc.T("识别中…", "Recognizing…"), Loc.T("模型请求中", "Waiting for model"));
-        var r = await _client.TranslateImageAsync(png, _settings, ApiKey, ct);
+        _overlay.ShowText(region, _settings, Loc.T("识别中…", "Recognizing…"), Loc.T("请求中", "Requesting"));
+        // 右下角状态栏按阶段显示「请求中 / 识图中 / 翻译中」，由客户端通过 progress 上报。
+        var progress = new Progress<string>(msg => _overlay?.UpdateStatus(msg));
+        var r = await _client.TranslateImageAsync(png, _settings, ApiKey, ct, progress);
 
         if (ct.IsCancellationRequested) return;
 
@@ -669,6 +671,8 @@ public sealed class TrayApp : IDisposable
                 ? $"{r.ElapsedMs} ms · {TranslationProviders.EngineLabel(_settings)}"
                 : null;
             _overlay.UpdateText(r.Text, status);
+            if (!string.IsNullOrWhiteSpace(r.SourceText))
+                Log.Info($"F8 识别原文:\n{r.SourceText}");
             Log.Info($"F8 翻译成功 {r.ElapsedMs}ms, {r.Text.Length} 字, 引擎={TranslationProviders.Display(_settings)}\nF8 译文:\n{r.Text}");
         }
         else
